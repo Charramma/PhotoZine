@@ -4,10 +4,10 @@ import type { AppInfo } from '@shared/ipc/contract'
 import { getAppInfo } from '../api/app'
 import { closePrintWindow, onPrintWindowReady, openPrintWindow } from '../api/print'
 import { DescriptionEditor } from '../components/DescriptionEditor'
+import { EditorTopBar } from '../components/EditorTopBar'
 import { PhotoImportPanel } from '../components/PhotoImportPanel'
 import { PhotoList } from '../components/PhotoList'
 import { PreviewPanel } from '../components/PreviewPanel'
-import { ProjectPanel } from '../components/ProjectPanel'
 import { useProjectSession } from '../store/projectSession'
 import styles from './EditorView.module.css'
 
@@ -92,8 +92,11 @@ export function EditorView() {
 
   return (
     <div className={styles.shell}>
+      <div className={styles.top}>
+        <EditorTopBar />
+      </div>
+
       <aside className={styles.rail}>
-        <ProjectPanel />
         <PhotoList />
         <PhotoImportPanel />
       </aside>

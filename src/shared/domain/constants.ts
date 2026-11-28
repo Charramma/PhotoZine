@@ -82,6 +82,21 @@ export const ORIENTATION_BOUNDS = { portrait: 0.95, landscape: 1.05 } as const
 /** 项目名长度上限（FR-PROJ-01） */
 export const PROJECT_NAME_MAX_LENGTH = 60
 
+/**
+ * 新建项目的默认值（FR-PROJ-01）：空文档从哪份模板、哪个尺寸开始。
+ * 模板 id 只在这里出现一次，新建流程与脚本夹具都从同一处取口径（测试夹具是独立文件，由校验器兜底）。
+ */
+export const DEFAULT_PROJECT = {
+  templateId: 'editorial-white',
+  pageSize: 'A4-portrait'
+} as const
+
+/** 新建项目的父目录预检（FR-PROJ-01）：剩余空间下限与同名建议的最大尝试次数 */
+export const PROJECT_CREATE = {
+  minFreeBytes: 2 * 1024 ** 3,
+  maxSuggestionAttempts: 20
+} as const
+
 /** 单张照片描述的字符上限（FR-DESC-01） */
 export const DESCRIPTION_MAX_CHARS = 2000
 
@@ -215,6 +230,15 @@ export const COPY_CHUNK_BYTES = 1 << 20
  * 不在各组件里各写一份延时。
  */
 export const PROJECT_SAVE = { debounceMs: 800 } as const
+
+/**
+ * 撤销栈（需求文档 FR-EDIT-01、总体设计稿 §7）：快照上限与描述连续输入的合并窗口。
+ * 合并窗口取落盘防抖同一时长 —— 一次"停下来之前"的连续输入算一步，与用户对"一次操作"的直觉一致。
+ */
+export const DOCUMENT_HISTORY = {
+  limit: 50,
+  mergeWindowMs: PROJECT_SAVE.debounceMs
+} as const
 
 /**
  * 文件名排序的折叠 locale（需求文档 FR-ORDER-02）。首版界面只有中文一种，

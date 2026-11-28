@@ -17,6 +17,7 @@ import { MagazineDocumentPage, MagazineFonts } from '@shared/magazine'
 import { cancelPreviews, ensurePreviews, onPreviewProgress } from '../api/preview'
 import { getTemplate } from '../api/template'
 import { applyDocumentCommand, runAutoLayout, runSwitchPagePattern } from '../store/documentCommands'
+import { useEditorUi } from '../store/editorUi'
 import { useProjectSession } from '../store/projectSession'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ExportDialog } from './ExportDialog'
@@ -126,6 +127,10 @@ export function PreviewPanel() {
   const [exportOpen, setExportOpen] = useState(false)
   const stageRef = useRef<HTMLDivElement>(null)
   const dragCleanupRef = useRef<(() => void) | null>(null)
+  const previewIntent = useEditorUi((state) => state.previewIntent)
+  const exportRequest = useEditorUi((state) => state.exportRequest)
+  const consumedIntentRef = useRef(0)
+  const consumedExportRef = useRef(exportRequest)
 
   useEffect(() => {
     if (templateId === undefined) {
@@ -239,6 +244,30 @@ export function PreviewPanel() {
     [pageCount]
   )
 
+  // 键位表的翻页/缩放意图（`←/→`、`Ctrl+ +/-`）：消费后记下序号，重复渲染不会重放
+  useEffect(() => {
+    if (previewIntent === null || previewIntent.seq === consumedIntentRef.current) return
+    consumedIntentRef.current = previewIntent.seq
+    if (previewIntent.kind === 'step') {
+      gotoPage(pageIndex + previewIntent.delta)
+    } else {
+      setZoom((value) =>
+        clamp(
+          value + previewIntent.delta * EDITOR_PREVIEW.zoomStep,
+          EDITOR_PREVIEW.minZoom,
+          EDITOR_PREVIEW.maxZoom
+        )
+      )
+    }
+  }, [previewIntent, gotoPage, pageIndex])
+
+  // `Ctrl+E` 与顶栏按钮共用同一个导出对话框；只读会话不打开
+  useEffect(() => {
+    if (exportRequest === consumedExportRef.current) return
+    consumedExportRef.current = exportRequest
+    if (writable) setExportOpen(true)
+  }, [exportRequest, writable])
+
   const jumpToPage = useCallback(() => {
     const target = Number(jumpValue)
     if (!Number.isFinite(target)) return
@@ -260,7 +289,11 @@ export function PreviewPanel() {
           y: clamp((clientY - box.top) / box.height, 0, 1)
         }
         setFocusDraft(focus)
-        applyDocumentCommand((current) => setSlotFocus(current, pageId, slotIndex, focus))
+        applyDocumentCommand((current) => setSlotFocus(current, pageId, slotIndex, focus), {
+          label: '调整裁切',
+          // 拖动过程每帧都写回，合并成一步；换页或换槽位就是另一步
+          mergeKey: `focus:${pageId}:${slotIndex}`
+        })
       }
 
       setSelectedSlot(slotIndex)
@@ -284,7 +317,9 @@ export function PreviewPanel() {
 
   const toggleLock = useCallback(() => {
     if (page === undefined) return
-    applyDocumentCommand((current) => setPageLocked(current, page.id, !page.locked))
+    applyDocumentCommand((current) => setPageLocked(current, page.id, !page.locked), {
+      label: page.locked ? '解锁页面' : '锁定页面'
+    })
   }, [page])
 
   const requestAutoLayout = useCallback(() => {
@@ -590,7 +625,7 @@ export function PreviewPanel() {
                 {pendingReport.lockedPreserved > 0
                   ? `，其中 ${pendingReport.lockedPreserved} 页已锁定、保持不动。`
                   : '。'}
-                撤销功能尚未开放，这次改动无法退回。
+                可以用 Ctrl+Z 撤销这次改动。
               </p>
               {pendingReport.clippedPageCount > 0 && (
                 <p>{`有 ${pendingReport.clippedPageCount} 页的文字会超出容量被截断，排版后请逐页处理。`}</p>

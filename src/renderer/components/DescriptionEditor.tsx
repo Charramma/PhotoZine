@@ -108,7 +108,15 @@ function Field({ photoId, description, writable }: FieldProps) {
       setNotice(`描述已有 ${typed} 字，超过 ${DESCRIPTION_MAX_CHARS} 字上限，多出的部分不会保存，请删减后再继续`)
       return
     }
-    if (applyDocumentCommand((document) => setDescriptionInDocument(document, photoId, next))) setNotice(null)
+    if (
+      applyDocumentCommand((document) => setDescriptionInDocument(document, photoId, next), {
+        label: '编辑描述',
+        // 一次连续输入算一步：同一张照片在合并窗口内的多次提交共用栈顶快照
+        mergeKey: `description:${photoId}`
+      })
+    ) {
+      setNotice(null)
+    }
   }, [photoId])
 
   // 挂载时把契约渲染进编辑现场；此后只有"store 里的这份与 DOM 不一样"才重建

@@ -17,6 +17,9 @@
   --pz-aside-width: 360px;
   --pz-ui-selected: #eef1f4;
   --pz-ui-target: #e7ebef;
+  /* 输入框/只读块的淡底与主操作按钮；主操作是唯一允许的强调色 */
+  --pz-ui-subtle: #f1f0ee;
+  --pz-ui-accent: #2f5d8a;
   --pz-ui-font: system-ui, 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
   --pz-ui-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
 }

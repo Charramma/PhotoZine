@@ -38,12 +38,22 @@ const MODIFIERS: Record<string, keyof Omit<KeySpec, 'key'>> = {
   meta: 'meta'
 }
 
+/** `+` 是键位串的分隔符，写成 `Plus`；其余主键按 `event.key` 原样写（字母不分大小写） */
+const KEY_ALIASES: Record<string, string> = { plus: '+' }
+
 /** 写法不合法返回 null：注册时就报错，不等到用户按键才发现键位根本没生效 */
 export function parseKeySpec(spec: string): KeySpec | null {
   const parts = spec.split('+')
   const key = parts.at(-1)
   if (key === undefined || key === '') return null
-  const parsed: KeySpec = { key: key.toLowerCase(), ctrl: false, alt: false, shift: false, meta: false }
+  const normalized = key.toLowerCase()
+  const parsed: KeySpec = {
+    key: KEY_ALIASES[normalized] ?? normalized,
+    ctrl: false,
+    alt: false,
+    shift: false,
+    meta: false
+  }
   for (const token of parts.slice(0, -1)) {
     const name = MODIFIERS[token.toLowerCase()]
     if (name === undefined) return null

@@ -6,6 +6,7 @@ import {
   forwardCompatibleDocumentSchema,
   photoSchema,
   projectDocumentSchema,
+  projectNameSchema,
   sha256Schema
 } from '@shared/domain/project/schema'
 
@@ -68,6 +69,21 @@ export const projectSaveOutcomeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('conflict'), diskMtimeMs: z.number() })
 ])
 export type SaveOutcome = z.infer<typeof projectSaveOutcomeSchema>
+
+/** 新建项目（FR-PROJ-01）：名称在契约层就按项目名的同一套规则收窄 */
+export const createProjectInputSchema = z.object({
+  parent: z.string().min(1, '请选择项目要放在哪个文件夹里'),
+  name: projectNameSchema
+})
+export type CreateProjectInput = z.infer<typeof createProjectInputSchema>
+
+export const createProjectOutcomeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('created'), root: z.string() }),
+  /** 同名文件夹已存在：给出一个可用的建议名，由用户在对话框里确认或改掉 */
+  z.object({ kind: z.literal('conflict'), suggestion: z.string() }),
+  z.object({ kind: z.literal('refused'), reason: z.string() })
+])
+export type CreateProjectOutcome = z.infer<typeof createProjectOutcomeSchema>
 
 /* ---------------------------------- 导入 ---------------------------------- */
 
@@ -259,6 +275,11 @@ export const invokeContract = {
     input: z.void(),
     output: z.object({ root: z.string().nullable() })
   },
+  /** 新建项目的父目录选择：允许在对话框里新建文件夹 */
+  'dialog:pick-project-parent': {
+    input: z.void(),
+    output: z.object({ root: z.string().nullable() })
+  },
   /** 原生文件选择器，只放行导入格式 */
   'dialog:pick-photos': {
     input: z.void(),
@@ -275,6 +296,11 @@ export const invokeContract = {
   'project:save': {
     input: z.object({ root: z.string().min(1), document: projectDocumentSchema }),
     output: projectSaveOutcomeSchema
+  },
+  /** 新建项目只负责建出文件夹与初始 `project.json`；进入编辑界面仍走 `project:open` */
+  'project:create': {
+    input: createProjectInputSchema,
+    output: createProjectOutcomeSchema
   },
   /**
    * 预览档按需补齐（总体设计稿 §5、FR-PREVIEW-01）：已有的跳过、缺的从原图生成。

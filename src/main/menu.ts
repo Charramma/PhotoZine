@@ -46,10 +46,10 @@ export function setupApplicationMenu(): void {
     },
     {
       label: '编辑',
+      // 撤销/重做不挂菜单 accelerator：菜单快捷键会抢在渲染进程之前把 Ctrl+Z 交给
+      // `webContents.undo()`，文档级撤销栈就永远收不到（需求文档 FR-EDIT-01）。
+      // 键位与顶栏按钮都在渲染进程，输入区里的 Ctrl+Z 仍由浏览器做输入级撤销。
       submenu: [
-        { label: '撤销', accelerator: 'CmdOrCtrl+Z', role: 'undo' },
-        { label: '重做', accelerator: 'CmdOrCtrl+Y', role: 'redo' },
-        { type: 'separator' },
         { label: '剪切', accelerator: 'CmdOrCtrl+X', role: 'cut' },
         { label: '拷贝', accelerator: 'CmdOrCtrl+C', role: 'copy' },
         { label: '粘贴', accelerator: 'CmdOrCtrl+V', role: 'paste' },

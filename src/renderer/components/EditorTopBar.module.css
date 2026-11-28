@@ -1,13 +1,24 @@
-.session {
-  display: grid;
-  gap: 8px;
+.bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--pz-ui-border);
+  border-radius: var(--pz-ui-radius);
+  background: var(--pz-ui-surface);
+  padding: 10px 14px;
 }
 
 .row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
+}
+
+.brand {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
 }
 
 .identity {
@@ -28,11 +39,18 @@
 .count {
   color: var(--pz-ui-muted);
   font-size: 13px;
+  white-space: nowrap;
+}
+
+.group {
+  display: flex;
+  gap: 6px;
 }
 
 .savePending {
   color: var(--pz-ui-pending);
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .saveFail {
@@ -43,11 +61,12 @@
 .saveOk {
   color: var(--pz-ui-muted);
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .readOnly {
   margin: 0;
-  padding: 6px 10px;
+  padding: 4px 10px;
   border-left: 3px solid var(--pz-ui-pending);
   color: var(--pz-ui-pending);
   font-size: 13px;

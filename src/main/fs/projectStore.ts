@@ -1,15 +1,21 @@
-import { access, open, readFile, rename, stat } from 'node:fs/promises'
+import { access, mkdir, open, readFile, rename, rm, stat, statfs } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import path from 'node:path'
 import { z, type ZodError } from 'zod'
-import { PROJECT_DIRS, PROJECT_FILES } from '@shared/domain/constants'
+import { PROJECT_CREATE, PROJECT_DIRS, PROJECT_FILES, PROJECT_NAME_MAX_LENGTH } from '@shared/domain/constants'
+import { createEmptyDocument } from '@shared/domain/project/defaults'
 import { validateProject, type Issue, type PatternLookup, type PatternLookupForTemplate } from '@shared/domain/project/invariants'
 import { migrateProject, projectMigrations } from '@shared/domain/project/migrate'
 import {
   forwardCompatibleDocumentSchema,
   layoutSchema,
   projectDocumentSchema,
+  projectNameSchema,
   type FutureProjectDocument,
   type ProjectDocument
 } from '@shared/domain/project/schema'
+import { userReason } from '@shared/domain/userError'
+import { sanitizeNameSegment } from '@shared/fs/relativePath'
 import { ensureProjectSkeleton, sweepProjectScratch } from './projectLayout'
 import {
   acquireProjectLock,
@@ -17,8 +23,8 @@ import {
   startProjectLockHeartbeat,
   type ProjectLock
 } from './projectLock'
-import { projectPath, resolveInRoot, rootKey } from './projectPath'
-import type { OpenedProject, OpenOutcome, SaveOutcome } from '@shared/ipc/contract'
+import { isWithinRoot, projectPath, resolveInRoot, rootKey } from './projectPath'
+import type { CreateProjectOutcome, OpenedProject, OpenOutcome, SaveOutcome } from '@shared/ipc/contract'
 
 /**
  * `project.json` 的唯一读写入口（AGENTS.md §5.4）：
@@ -335,4 +341,114 @@ export async function closeProject(root: string): Promise<void> {
   session.stopHeartbeat?.()
   if (session.lock !== null) await releaseProjectLock(session.lock)
   sessions.delete(key)
+}
+
+const pathExists = async (target: string): Promise<boolean> =>
+  access(target).then(
+    () => true,
+    () => false
+  )
+
+/** 系统目录不许放项目：写失败时用户看到的是"拒绝访问"，不如提前说清楚 */
+function protectedParentReason(parent: string): string | null {
+  const roots = [process.env['SystemRoot'], process.env['ProgramFiles'], process.env['ProgramFiles(x86)']]
+  for (const root of roots) {
+    if (typeof root === 'string' && root !== '' && isWithinRoot(root, parent)) {
+      return `不能把项目创建在系统目录 ${root} 里，请换一个普通文件夹`
+    }
+  }
+  return null
+}
+
+/** 从父目录向上找最近的项目根：项目不允许嵌套，否则两把锁与两套缓存会互相踩 */
+async function projectAncestorOf(parent: string): Promise<string | null> {
+  let current = path.resolve(parent)
+  for (;;) {
+    if (await pathExists(path.join(current, PROJECT_FILES.data))) return current
+    const next = path.dirname(current)
+    if (next === current) return null
+    current = next
+  }
+}
+
+async function suggestProjectName(parentRoot: string, name: string): Promise<string | null> {
+  for (let step = 2; step <= PROJECT_CREATE.maxSuggestionAttempts; step += 1) {
+    const suffix = `-${step}`
+    const base = sanitizeNameSegment(name.slice(0, Math.max(1, PROJECT_NAME_MAX_LENGTH - suffix.length)))
+    if (base === null) continue
+    const candidate = `${base}${suffix}`
+    if (!(await pathExists(path.join(parentRoot, candidate)))) return candidate
+  }
+  return null
+}
+
+/**
+ * 新建项目（FR-PROJ-01）：在用户选的父目录下建出项目文件夹与初始 `project.json`。
+ * 只建不打开 —— 进入编辑界面仍走 `project:open`，锁、会话与只读降级都只有那一套流程。
+ *
+ * 预检在写任何字节之前：父目录存在、不是系统目录、不是另一个项目的内部、剩余空间够用、
+ * 同名不覆盖。失败时把这个新建了一半的文件夹删掉，不给用户留一个"看起来像项目"的空壳。
+ */
+export async function createProject(parent: string, rawName: string): Promise<CreateProjectOutcome> {
+  const parsed = projectNameSchema.safeParse(rawName)
+  if (!parsed.success) {
+    return { kind: 'refused', reason: parsed.error.issues[0]?.message ?? '项目名不合法' }
+  }
+  const name = parsed.data
+  const parentRoot = path.resolve(parent)
+
+  const parentStat = await stat(parentRoot).catch(() => null)
+  if (parentStat === null || !parentStat.isDirectory()) {
+    return { kind: 'refused', reason: '父目录不存在或不是文件夹，请重新选择' }
+  }
+  const protectedReason = protectedParentReason(parentRoot)
+  if (protectedReason !== null) return { kind: 'refused', reason: protectedReason }
+  const ancestor = await projectAncestorOf(parentRoot)
+  if (ancestor !== null) {
+    return {
+      kind: 'refused',
+      reason: `父目录在项目「${path.basename(ancestor)}」内部，项目不能嵌套创建`
+    }
+  }
+
+  const free = await statfs(parentRoot).catch(() => null)
+  if (free !== null && free.bavail * free.bsize < PROJECT_CREATE.minFreeBytes) {
+    const availableGb = (free.bavail * free.bsize) / 1024 ** 3
+    return {
+      kind: 'refused',
+      reason: `父目录所在磁盘只剩 ${availableGb.toFixed(1)}GB，新建项目至少需要 ${(PROJECT_CREATE.minFreeBytes / 1024 ** 3).toFixed(0)}GB`
+    }
+  }
+
+  const target = path.join(parentRoot, name)
+  if (await pathExists(target)) {
+    const suggestion = await suggestProjectName(parentRoot, name)
+    return suggestion === null
+      ? { kind: 'refused', reason: `「${name}」已存在，且找不到可用的替代名字，请换一个` }
+      : { kind: 'conflict', suggestion }
+  }
+
+  try {
+    await mkdir(target)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      const suggestion = await suggestProjectName(parentRoot, name)
+      return suggestion === null
+        ? { kind: 'refused', reason: `「${name}」已存在，且找不到可用的替代名字，请换一个` }
+        : { kind: 'conflict', suggestion }
+    }
+    return { kind: 'refused', reason: `创建项目文件夹失败：${userReason(error)}` }
+  }
+
+  try {
+    const document = projectDocumentSchema.parse(createEmptyDocument(name, randomUUID()))
+    await ensureProjectSkeleton(target)
+    const staging = projectPath(target, PROJECT_FILES.staging)
+    await writeAndSync(staging, JSON.stringify(document, null, 2))
+    await rename(staging, projectPath(target, PROJECT_FILES.data))
+    return { kind: 'created', root: target }
+  } catch (error) {
+    await rm(target, { recursive: true, force: true }).catch(() => undefined)
+    return { kind: 'refused', reason: `写入初始项目文件失败：${userReason(error)}` }
+  }
 }

@@ -27,6 +27,18 @@ describe('parseKeySpec', () => {
     expect(parseKeySpec('Escape')).toEqual({ key: 'escape', ctrl: false, alt: false, shift: false, meta: false })
   })
 
+  it('`Plus` 是字面 `+` 的别名（`+` 本身是键位串分隔符）', () => {
+    expect(parseKeySpec('Ctrl+Shift+Plus')).toEqual({
+      key: '+',
+      ctrl: true,
+      shift: true,
+      alt: false,
+      meta: false
+    })
+    expect(matchKeys(signal({ key: '+', ctrlKey: true, shiftKey: true }), 'Ctrl+Shift+Plus')).toBe(true)
+    expect(parseKeySpec('Ctrl+=')).toEqual({ key: '=', ctrl: true, alt: false, shift: false, meta: false })
+  })
+
   it('写法不合法（空串、没有主键、未知修饰键）返回 null，注册时就报错', () => {
     expect(parseKeySpec('')).toBeNull()
     expect(parseKeySpec('Ctrl+')).toBeNull()

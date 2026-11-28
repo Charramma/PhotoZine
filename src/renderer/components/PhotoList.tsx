@@ -116,8 +116,11 @@ export function PhotoList() {
       const from = photos.findIndex((photo) => photo.id === event.active.id)
       if (from < 0) return
       const to = Number(over.id)
+      const moved = photos[from]
       setNotice(
-        applyDocumentCommand((document) => movePhotoInDocument(document, from, to))
+        applyDocumentCommand((document) => movePhotoInDocument(document, from, to), {
+          label: `移动「${moved?.fileName ?? '照片'}」`
+        })
           ? `第 ${from + 1} 张已移到第 ${to + 1} 张的位置`
           : null
       )
@@ -139,7 +142,11 @@ export function PhotoList() {
     if (pendingSort === null) return
     const label = `已按${SORT_BY_LABEL[pendingSort.by]}${SORT_DIRECTION_LABEL[pendingSort.direction]}重排 ${photos.length} 张`
     const withoutTime = countPhotosWithoutTime(photos)
-    if (applyDocumentCommand((document) => sortPhotosInDocument(document, pendingSort))) {
+    if (
+      applyDocumentCommand((document) => sortPhotosInDocument(document, pendingSort), {
+        label: `按${SORT_BY_LABEL[pendingSort.by]}排序`
+      })
+    ) {
       setNotice(withoutTime > 0 ? `${label}，其中 ${withoutTime} 张读不出拍摄时间排在最后` : label)
     }
     setPendingSort(null)
@@ -239,7 +246,7 @@ export function PhotoList() {
             <>
               <p>
                 {`将按${SORT_BY_LABEL[pendingSort.by]}${SORT_DIRECTION_LABEL[pendingSort.direction]}重排全部 ${photos.length} 张照片，你手动调整过的顺序会被覆盖。`}
-                撤销功能尚未开放，这次改动无法退回。
+                可以用 Ctrl+Z 撤销这次改动。
               </p>
               {pendingSort.by === 'takenAt' && withoutTime > 0 && (
                 <p>{`另有 ${withoutTime} 张读不出拍摄时间，将按导入顺序排在最后。`}</p>

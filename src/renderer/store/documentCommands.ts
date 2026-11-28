@@ -3,6 +3,7 @@ import { switchPagePattern, type SwitchPageResult } from '@shared/domain/layout/
 import { setExportSettings, setShowPageNumbers } from '@shared/domain/project/settings'
 import type { ExportSettings, ProjectDocument } from '@shared/domain/project/schema'
 import type { Template } from '@shared/domain/template/schema'
+import { useDocumentHistory, type DocumentCommand } from './documentHistory'
 import { requestSave } from './saveCoordinator'
 import { useProjectSession } from './projectSession'
 
@@ -10,18 +11,47 @@ import { useProjectSession } from './projectSession'
  * 文档变更的唯一写入口（AGENTS.md §4.3）：任何改文档的操作都从这里过，改完就请求落盘。
  * 界面组件因此不需要知道 `project:save` 的存在，也不会出现"改了却没存"。
  *
- * `run` 返回 null 表示"这次操作什么都没改"（例如把照片拖回原位），于是既不标脏也不写盘。
- * T12 的撤销栈挂在这一处：届时在这里入栈快照，调用方无需改动。
+ * 每次成功改动都会在撤销栈里留一步，`command.label` 直接成为顶栏的"撤销 X"（FR-EDIT-01）；
+ * 返回 null 表示"这次操作什么都没改"（例如把照片拖回原位），于是既不标脏、不写盘、也不入栈。
  */
-export function applyDocumentCommand(run: (document: ProjectDocument) => ProjectDocument | null): boolean {
+
+export type { DocumentCommand } from './documentHistory'
+
+function commit(next: ProjectDocument | null, record: DocumentCommand | null): boolean {
   const store = useProjectSession.getState()
   const session = store.session
   if (session === null || session.readOnlyReason !== null) return false
-  const next = run(session.document)
   if (next === null || next === session.document) return false
+
+  const history = useDocumentHistory.getState()
+  if (record === null) history.breakMerge()
+  else history.record(session.document, record)
+
   store.replaceDocument(next)
   requestSave()
   return true
+}
+
+export function applyDocumentCommand(
+  run: (document: ProjectDocument) => ProjectDocument | null,
+  command: DocumentCommand
+): boolean {
+  const session = useProjectSession.getState().session
+  if (session === null || session.readOnlyReason !== null) return false
+  return commit(run(session.document), command)
+}
+
+/** 撤销/重做本身不再入栈，只把当前文档换成历史快照（仍经同一处提交与落盘） */
+export function runUndo(): boolean {
+  const session = useProjectSession.getState().session
+  if (session === null || session.readOnlyReason !== null) return false
+  return commit(useDocumentHistory.getState().undo(session.document), null)
+}
+
+export function runRedo(): boolean {
+  const session = useProjectSession.getState().session
+  if (session === null || session.readOnlyReason !== null) return false
+  return commit(useDocumentHistory.getState().redo(session.document), null)
 }
 
 /** 自动排版的结果：界面据此说清"排了多少页"或"为什么排不了"（AGENTS.md §3.10） */
@@ -37,16 +67,19 @@ export type AutoLayoutOutcome =
  */
 export function runAutoLayout(template: Template): AutoLayoutOutcome {
   let outcome: AutoLayoutOutcome = { kind: 'refused', reason: '项目未打开或处于只读状态，无法排版' }
-  applyDocumentCommand((document) => {
-    const result = autoLayoutDocument(document, template, () => crypto.randomUUID())
-    if (result !== null) {
-      outcome = { kind: 'applied', report: result.report }
-      return result.document
-    }
-    const { report } = computeLayout(document, template)
-    outcome = report.blocker === null ? { kind: 'unchanged' } : { kind: 'refused', reason: report.blocker }
-    return null
-  })
+  applyDocumentCommand(
+    (document) => {
+      const result = autoLayoutDocument(document, template, () => crypto.randomUUID())
+      if (result !== null) {
+        outcome = { kind: 'applied', report: result.report }
+        return result.document
+      }
+      const { report } = computeLayout(document, template)
+      outcome = report.blocker === null ? { kind: 'unchanged' } : { kind: 'refused', reason: report.blocker }
+      return null
+    },
+    { label: '自动排版' }
+  )
   return outcome
 }
 
@@ -56,18 +89,23 @@ export function runAutoLayout(template: Template): AutoLayoutOutcome {
  */
 export function runSwitchPagePattern(pageId: string, patternId: string, template: Template): SwitchPageResult {
   let outcome: SwitchPageResult = { ok: false, reason: '项目未打开或处于只读状态，无法换版式' }
-  applyDocumentCommand((document) => {
-    outcome = switchPagePattern(document, pageId, patternId, template, () => crypto.randomUUID())
-    return outcome.ok ? outcome.document : null
-  })
+  applyDocumentCommand(
+    (document) => {
+      outcome = switchPagePattern(document, pageId, patternId, template, () => crypto.randomUUID())
+      return outcome.ok ? outcome.document : null
+    },
+    { label: '换版式' }
+  )
   return outcome
 }
 
 /** 导出画质与含封面是文档设置（FR-EXPORT-03），改它同样只走唯一写入口 */
 export function runSetExportSettings(patch: Partial<ExportSettings>): boolean {
-  return applyDocumentCommand((document) => setExportSettings(document, patch))
+  return applyDocumentCommand((document) => setExportSettings(document, patch), { label: '修改导出设置' })
 }
 
 export function runSetShowPageNumbers(show: boolean): boolean {
-  return applyDocumentCommand((document) => setShowPageNumbers(document, show))
+  return applyDocumentCommand((document) => setShowPageNumbers(document, show), {
+    label: show ? '显示页码' : '隐藏页码'
+  })
 }

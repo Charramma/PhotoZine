@@ -289,8 +289,8 @@ async function runOrderChecks(editorSession) {
       8000
     )
     record(
-      '自动排序先确认"会覆盖手动顺序"，并如实说明无时间与不可撤销',
-      dialogText.includes('覆盖') && dialogText.includes('读不出拍摄时间') && dialogText.includes('无法退回'),
+      '自动排序先确认"会覆盖手动顺序"，并说清无时间照片的去向与可撤销',
+      dialogText.includes('覆盖') && dialogText.includes('读不出拍摄时间') && dialogText.includes('Ctrl+Z'),
       dialogText.replace(/\s+/g, ' ').slice(0, 120)
     )
 
@@ -813,6 +813,170 @@ async function runLayoutChecks(editorSession) {
 }
 
 /**
+ * T12 的真实环境验收（需求文档 FR-EDIT-01/02/03、FR-PROJ-01，总体设计稿 §7/§10）：
+ * 撤销/重做必须作用在真实文档与真实磁盘上，顶栏标签要跟着命令走，
+ * 快捷键经真实键盘事件进入渲染进程；新建项目则要经主进程预检并在磁盘上留下可打开的空项目。
+ */
+async function runHistoryChecks(editorSession) {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'pz-smoke-history-'))
+  const projectRoot = path.join(workspace, '撤销项目')
+  const cameraCard = path.join(workspace, '相机卡')
+  try {
+    await mkdir(projectRoot, { recursive: true })
+    await mkdir(cameraCard, { recursive: true })
+    await writeFile(
+      path.join(projectRoot, 'project.json'),
+      JSON.stringify(emptyProject({ name: '撤销项目' }), null, 2),
+      'utf8'
+    )
+
+    const sources = []
+    for (const [index, name] of ['第一张.jpg', '第二张.jpg', '第三张.jpg'].entries()) {
+      const file = path.join(cameraCard, name)
+      sources.push(file)
+      await SHARP({
+        create: {
+          width: 640 + index * 20,
+          height: 480 + index * 20,
+          channels: 3,
+          background: `hsl(${200 + index * 40} 40% 55%)`
+        }
+      })
+        .jpeg({ quality: 78 })
+        .toFile(file)
+    }
+
+    const opened = await callInEditor(editorSession, 'project:open', { root: projectRoot })
+    const imported = await callInEditor(editorSession, 'photo:import', {
+      requestId: randomUUID(),
+      root: projectRoot,
+      files: sources,
+      duplicatePolicy: 'ask',
+      existingHashes: []
+    })
+    await callInEditor(editorSession, 'project:save', {
+      root: projectRoot,
+      document: { ...opened.project.document, photos: imported.photos }
+    })
+    // 导入走的是主进程 IPC，界面镜像要重新打开项目才会读到新的照片数组
+    await callInEditor(editorSession, 'project:close', { root: projectRoot })
+    await callInEditor(editorSession, 'project:open', { root: projectRoot })
+    await waitFor(
+      '列表渲染出三张照片',
+      async () => {
+        const count = await editorSession.evaluate(`document.querySelectorAll('[data-photo-index]').length`)
+        return count === 3 ? count : null
+      },
+      15000
+    )
+
+    const original = await domOrder(editorSession)
+    await editorSession.evaluate(
+      `(() => { const first = document.querySelector('[data-photo-index="0"]'); first.querySelector('[data-smoke="photo-pick"]').click() })()`
+    )
+    await editorSession.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true }))`
+    )
+    const moved = [original[1], original[0], original[2]]
+    await waitForOrder(editorSession, moved)
+    await waitForSaved(editorSession)
+    const undoState = await editorSession.evaluate(`(() => {
+      const button = document.querySelector('[data-smoke="undo"]')
+      return {
+        disabled: button?.disabled ?? true,
+        label: button?.getAttribute('data-action-label') ?? '',
+        save: document.querySelector('[data-smoke="save-state"]')?.textContent ?? ''
+      }
+    })()`)
+    record(
+      '改一次顺序后顶栏出现"撤销 移动「…」"，保存状态说明已落盘',
+      undoState.disabled === false && undoState.label.includes('移动') && undoState.save.includes('已保存'),
+      `${undoState.label} · ${undoState.save}`
+    )
+
+    await editorSession.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))`
+    )
+    await waitForOrder(editorSession, original)
+    await waitForSaved(editorSession)
+    const redoState = await editorSession.evaluate(`(() => {
+      const button = document.querySelector('[data-smoke="redo"]')
+      return { disabled: button?.disabled ?? true, label: button?.getAttribute('data-action-label') ?? '' }
+    })()`)
+    record(
+      'Ctrl+Z 撤销顺序改动并回到磁盘一致的状态，顶栏同时给出"重做 移动「…」"',
+      redoState.disabled === false &&
+        redoState.label.includes('移动') &&
+        (await domOrder(editorSession)).join('\n') === original.join('\n'),
+      redoState.label
+    )
+
+    await editorSession.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', ctrlKey: true, bubbles: true, cancelable: true }))`
+    )
+    await waitForOrder(editorSession, moved)
+    await waitForSaved(editorSession)
+    record('Ctrl+Y 重做回到改动后的顺序', (await domOrder(editorSession)).join('\n') === moved.join('\n'))
+
+    await editorSession.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))`
+    )
+    const saved = await waitFor(
+      'Ctrl+S 立即写盘',
+      async () =>
+        ((await editorSession.evaluate(`document.querySelector('[data-smoke="save-state"]')?.textContent ?? ''`)).includes(
+          '已保存'
+        )
+          ? true
+          : null),
+      8000
+    )
+    record('Ctrl+S 立即保存，保存状态回到已保存', saved === true)
+
+    await editorSession.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true, bubbles: true, cancelable: true }))`
+    )
+    const dialogOpen = await waitFor(
+      'Ctrl+N 打开新建项目对话框',
+      async () =>
+        (await editorSession.evaluate(`document.querySelector('[data-smoke="new-project-dialog"]')?.open === true`))
+          ? true
+          : null,
+      8000
+    )
+    await editorSession.evaluate(`document.querySelector('[data-smoke="new-project-cancel"]').click()`)
+    const dialogClosed = await waitFor(
+      '取消后关闭新建项目对话框',
+      async () =>
+        (await editorSession.evaluate(`document.querySelector('[data-smoke="new-project-dialog"]')?.open === false`))
+          ? true
+          : null,
+      8000
+    )
+    record('Ctrl+N 打开新建项目对话框，取消后干净关闭', dialogOpen === true && dialogClosed === true)
+
+    await callInEditor(editorSession, 'project:close', { root: projectRoot })
+    const created = await callInEditor(editorSession, 'project:create', { parent: workspace, name: '冒烟新建' })
+    const createdRoot = created.kind === 'created' ? created.root : null
+    const createdOpened =
+      createdRoot === null ? null : await callInEditor(editorSession, 'project:open', { root: createdRoot })
+    record(
+      '新建项目建出空项目并可直接打开（不覆盖同名文件夹）',
+      created.kind === 'created' &&
+        createdOpened?.kind === 'opened' &&
+        (await stat(path.join(createdRoot, 'project.json'))).isFile() &&
+        (await editorSession.evaluate(`document.querySelector('[data-smoke="project-name"]')?.textContent ?? ''`)) ===
+          '冒烟新建',
+      created.kind ?? created.failure ?? ''
+    )
+    if (createdRoot !== null) await callInEditor(editorSession, 'project:close', { root: createdRoot })
+  } finally {
+    await callInEditor(editorSession, 'project:close', { root: projectRoot })
+    await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined)
+  }
+}
+
+/**
  * T10 的真实环境验收（需求文档 FR-PREVIEW-01…04、FR-LAYOUT-02/03，总体设计稿 §4.1）：
  * 预览面板渲染随包模板的真实版面，缩放只改预览比例，翻页/跳页、槽位选择与裁切手柄都作用在
  * 真实项目文件上；自动排版与换版式经确认后落盘。断言只看 DOM 契约、mm 几何与磁盘字节，
@@ -887,8 +1051,8 @@ async function runPreviewChecks(editorSession) {
       8000
     )
     record(
-      '自动排版确认框说清页数并说明不可退回',
-      previewDialog.includes('将按当前顺序排成') && previewDialog.includes('无法退回'),
+      '自动排版确认框说清页数并说明可撤销',
+      previewDialog.includes('将按当前顺序排成') && previewDialog.includes('Ctrl+Z'),
       previewDialog.replace(/\s+/g, ' ').slice(0, 120)
     )
     await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]').click()`)
@@ -974,6 +1138,91 @@ async function runPreviewChecks(editorSession) {
       8000
     )
     record('上一页/下一页与跳页把预览移到目标页', jumped === true)
+
+    // T12：预览翻页与缩放快捷键（←/→、Ctrl+ +/-）直接作用在预览状态上
+    const beforeHotkeyPage = await editorSession.evaluate(
+      `document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`
+    )
+    await editorSession.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))`
+    )
+    const steppedForward = await waitFor(
+      '→ 翻到下一页',
+      async () => {
+        const text = await editorSession.evaluate(
+          `document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`
+        )
+        return text !== beforeHotkeyPage ? text : null
+      },
+      8000
+    )
+    await editorSession.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))`
+    )
+    const steppedBack = await waitFor(
+      '← 回到上一页',
+      async () => {
+        const text = await editorSession.evaluate(
+          `document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`
+        )
+        return text === beforeHotkeyPage ? text : null
+      },
+      8000
+    )
+    record('←/→ 翻页与按钮同一套状态', steppedForward !== beforeHotkeyPage && steppedBack === beforeHotkeyPage, `${beforeHotkeyPage} → ${steppedForward}`)
+
+    const zoomBeforeHotkey = await editorSession.evaluate(
+      `document.querySelector('[data-smoke="preview-zoom"]')?.textContent ?? ''`
+    )
+    await editorSession.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: '=', ctrlKey: true, bubbles: true, cancelable: true }))`
+    )
+    const zoomIn = await waitFor(
+      'Ctrl+= 放大预览',
+      async () => {
+        const text = await editorSession.evaluate(
+          `document.querySelector('[data-smoke="preview-zoom"]')?.textContent ?? ''`
+        )
+        return text !== zoomBeforeHotkey ? text : null
+      },
+      8000
+    )
+    await editorSession.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: '-', ctrlKey: true, bubbles: true, cancelable: true }))`
+    )
+    const zoomOut = await waitFor(
+      'Ctrl+- 缩小预览',
+      async () => {
+        const text = await editorSession.evaluate(
+          `document.querySelector('[data-smoke="preview-zoom"]')?.textContent ?? ''`
+        )
+        return text === zoomBeforeHotkey ? text : null
+      },
+      8000
+    )
+    record('Ctrl+ +/- 只改预览缩放并回到原比例', zoomIn !== zoomBeforeHotkey && zoomOut === zoomBeforeHotkey, `${zoomBeforeHotkey} → ${zoomIn} → ${zoomOut}`)
+
+    await editorSession.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', ctrlKey: true, bubbles: true, cancelable: true }))`
+    )
+    const exportByHotkey = await waitFor(
+      'Ctrl+E 打开导出对话框',
+      async () =>
+        (await editorSession.evaluate(`document.querySelector('dialog[data-smoke="export-dialog"][open]') !== null`))
+          ? true
+          : null,
+      8000
+    )
+    await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="export-close"]').click()`)
+    await waitFor(
+      '导出对话框关闭',
+      async () =>
+        (await editorSession.evaluate(`document.querySelector('dialog[data-smoke="export-dialog"][open]') === null`))
+          ? true
+          : null,
+      8000
+    )
+    record('Ctrl+E 与顶栏按钮打开同一个导出对话框', exportByHotkey === true)
 
     const beforeZoom = await editorSession.evaluate(`(() => {
       const scaler = document.querySelector('[data-smoke="preview-page"]')
@@ -1334,7 +1583,10 @@ async function runExportChecks(editorSession) {
     await editorSession.evaluate(`document.querySelector('[data-smoke="export-close"]').click()`)
     await waitFor(
       '导出对话框关闭',
-      async () => ((await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="export-dialog"]') === null`)) ? true : null),
+      async () =>
+        (await editorSession.evaluate(`document.querySelector('dialog[data-smoke="export-dialog"][open]') === null`))
+          ? true
+          : null,
       8000
     )
 
@@ -1555,6 +1807,7 @@ try {
 
   await runImportChecks(editorSession)
   await runOrderChecks(editorSession)
+  await runHistoryChecks(editorSession)
   await runDescriptionChecks(editorSession)
   await runLayoutChecks(editorSession)
   await runPreviewChecks(editorSession)

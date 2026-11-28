@@ -1,4 +1,4 @@
-import type { OpenOutcome, SaveOutcome } from '@shared/ipc/contract'
+import type { CreateProjectInput, CreateProjectOutcome, OpenOutcome, SaveOutcome } from '@shared/ipc/contract'
 import type { ProjectDocument } from '@shared/domain/project/schema'
 import { useProjectSession } from '../store/projectSession'
 
@@ -6,6 +6,15 @@ import { useProjectSession } from '../store/projectSession'
 
 export function pickProjectFolder(): Promise<{ root: string | null }> {
   return window.pz.invoke('dialog:pick-project-folder')
+}
+
+/** 新建项目的父目录选择（允许在系统对话框里新建文件夹） */
+export function pickProjectParent(): Promise<{ root: string | null }> {
+  return window.pz.invoke('dialog:pick-project-parent')
+}
+
+export function createProject(input: CreateProjectInput): Promise<CreateProjectOutcome> {
+  return window.pz.invoke('project:create', input)
 }
 
 export function openProject(root: string): Promise<OpenOutcome> {

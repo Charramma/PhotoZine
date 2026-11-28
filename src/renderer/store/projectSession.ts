@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { OpenOutcome, OpenedProject } from '@shared/ipc/contract'
 import type { Issue } from '@shared/domain/project/invariants'
 import type { ProjectDocument } from '@shared/domain/project/schema'
+import { useDocumentHistory } from './documentHistory'
 
 /**
  * 编辑器会话里的文档状态（AGENTS.md §4.3）：
@@ -58,10 +59,15 @@ export const useProjectSession = create<SessionStore>((set, get) => ({
   session: null,
 
   applyOpenOutcome: (outcome) => {
+    // 撤销栈按项目隔离：换项目/打开失败都不能把上一个项目的快照带过去（总体设计稿 §7）
+    useDocumentHistory.getState().reset()
     set({ session: outcome.kind === 'opened' ? toSession(outcome.project) : null })
   },
 
-  closeSession: () => set({ session: null }),
+  closeSession: () => {
+    useDocumentHistory.getState().reset()
+    set({ session: null })
+  },
 
   replaceDocument: (document) => {
     const session = get().session

@@ -13,7 +13,7 @@ import {
 import { cancelPhotoImport, runPhotoImport } from './image/importJobs'
 import { cancelPreviewEnsure, runPreviewEnsure } from './image/previewJobs'
 import { cancelExport, defaultExportTarget, revealLastExport, runExport } from './export/exportPdf'
-import { closeProject, openProject, saveProject } from './fs/projectStore'
+import { closeProject, createProject, openProject, saveProject } from './fs/projectStore'
 import { grantPzfileRoot, revokePzfileRoot } from './fs/pzfile'
 import { getTemplate, patternLookupForTemplate } from './templates/registry'
 import {
@@ -120,6 +120,15 @@ export function registerIpcHandlers(): void {
     return { root: picked.canceled ? null : (picked.filePaths[0] ?? null) }
   })
 
+  handle('dialog:pick-project-parent', async () => {
+    const picked = await askOpenDialog({
+      title: '选择新项目放在哪个文件夹',
+      buttonLabel: '选择',
+      properties: ['openDirectory', 'createDirectory']
+    })
+    return { root: picked.canceled ? null : (picked.filePaths[0] ?? null) }
+  })
+
   handle('dialog:pick-photos', async () => {
     const picked = await askOpenDialog({
       title: '选择照片',
@@ -146,6 +155,8 @@ export function registerIpcHandlers(): void {
   })
 
   handle('project:save', async ({ root, document }) => saveProject(root, document))
+
+  handle('project:create', async ({ parent, name }) => createProject(parent, name))
 
   handle('photo:import', (input, context) =>
     runPhotoImport(input, (progress) =>

@@ -4,7 +4,15 @@ import { makeDocument, makePhotoList } from '@shared/domain/project/__fixtures__
 import type { ProjectDocument } from '@shared/domain/project/schema'
 import { templateSchema } from '@shared/domain/template/schema'
 import editorialWhiteJson from '../../../resources/templates/editorial-white.json'
-import { applyDocumentCommand, runAutoLayout, runSetExportSettings, runSetShowPageNumbers, runSwitchPagePattern } from './documentCommands'
+import {
+  applyDocumentCommand,
+  runAutoLayout,
+  runRedo,
+  runSetExportSettings,
+  runSetShowPageNumbers,
+  runSwitchPagePattern,
+  runUndo
+} from './documentCommands'
 import { useProjectSession } from './projectSession'
 
 /**
@@ -35,7 +43,7 @@ describe('applyDocumentCommand', () => {
     open(initial)
     const next = makeDocument({ photos: makePhotoList(2) })
 
-    expect(applyDocumentCommand(() => next)).toBe(true)
+    expect(applyDocumentCommand(() => next, { label: '导入 2 张照片' })).toBe(true)
     expect(session()?.document).toBe(next)
     expect(session()?.dirty).toBe(true)
     expect(requestSave).toHaveBeenCalledTimes(1)
@@ -45,22 +53,76 @@ describe('applyDocumentCommand', () => {
     const initial = makeDocument()
     open(initial)
 
-    expect(applyDocumentCommand(() => null)).toBe(false)
-    expect(applyDocumentCommand((document) => document)).toBe(false)
+    expect(applyDocumentCommand(() => null, { label: '空操作' })).toBe(false)
+    expect(applyDocumentCommand((document) => document, { label: '空操作' })).toBe(false)
     expect(session()?.dirty).toBe(false)
     expect(requestSave).not.toHaveBeenCalled()
   })
 
   it('只读会话拒绝写入（总体设计稿 D-12）', () => {
     open(makeDocument(), '该项目已经在另一个窗口里打开')
-    expect(applyDocumentCommand(() => makeDocument({ photos: makePhotoList(1) }))).toBe(false)
+    expect(applyDocumentCommand(() => makeDocument({ photos: makePhotoList(1) }), { label: '导入 1 张照片' })).toBe(false)
     expect(session()?.dirty).toBe(false)
     expect(requestSave).not.toHaveBeenCalled()
   })
 
   it('没有会话时静默返回，不抛错打断界面', () => {
     useProjectSession.getState().closeSession()
-    expect(applyDocumentCommand(() => makeDocument())).toBe(false)
+    expect(applyDocumentCommand(() => makeDocument(), { label: '空操作' })).toBe(false)
+  })
+})
+
+describe('撤销与重做', () => {
+  it('撤销回到上一步并写盘，重做回到改动后的文档', () => {
+    const initial = makeDocument()
+    open(initial)
+    const next = makeDocument({ photos: makePhotoList(2) })
+    applyDocumentCommand(() => next, { label: '导入 2 张照片' })
+    requestSave.mockReset()
+
+    expect(runUndo()).toBe(true)
+    expect(session()?.document).toBe(initial)
+    expect(requestSave).toHaveBeenCalledTimes(1)
+
+    requestSave.mockReset()
+    expect(runRedo()).toBe(true)
+    expect(session()?.document).toBe(next)
+    expect(requestSave).toHaveBeenCalledTimes(1)
+  })
+
+  it('没有可撤销/可重做的步骤时返回 false，不写盘', () => {
+    open(makeDocument())
+
+    expect(runUndo()).toBe(false)
+    expect(runRedo()).toBe(false)
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+
+  it('只读会话不允许撤销或重做', () => {
+    open(makeDocument(), '该项目已在别处打开')
+
+    expect(runUndo()).toBe(false)
+    expect(runRedo()).toBe(false)
+  })
+
+  it('同一个 mergeKey 的连续改动只留一步，撤销回到这段输入开始前', () => {
+    const initial = makeDocument()
+    open(initial)
+    const firstStep = makeDocument({ photos: makePhotoList(1) })
+    const secondStep = makeDocument({ photos: makePhotoList(2) })
+    applyDocumentCommand(() => firstStep, { label: '编辑描述', mergeKey: 'description:photo-1' })
+    applyDocumentCommand(() => secondStep, { label: '编辑描述', mergeKey: 'description:photo-1' })
+
+    expect(runUndo()).toBe(true)
+    expect(session()?.document).toBe(initial)
+  })
+
+  it('打开另一个项目会清空撤销栈', () => {
+    open(makeDocument())
+    applyDocumentCommand(() => makeDocument({ photos: makePhotoList(1) }), { label: '导入 1 张照片' })
+    open(makeDocument())
+
+    expect(runUndo()).toBe(false)
   })
 })
 

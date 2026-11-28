@@ -1,0 +1,85 @@
+.dialog {
+  width: min(520px, calc(100vw - 32px));
+  border: 1px solid var(--pz-ui-border);
+  border-radius: var(--pz-ui-radius);
+  background: var(--pz-ui-surface);
+  color: var(--pz-ui-text);
+  padding: 18px;
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 32%);
+}
+
+.title {
+  margin: 0 0 14px;
+  font-size: 16px;
+}
+
+.body {
+  display: grid;
+  gap: 14px;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.parentRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.parent {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--pz-ui-border);
+  border-radius: calc(var(--pz-ui-radius) - 2px);
+  background: var(--pz-ui-subtle);
+  font-family: var(--pz-ui-mono);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preview {
+  margin: 0;
+  color: var(--pz-ui-muted);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.error {
+  margin: 0;
+  color: var(--pz-ui-fail);
+  font-size: 13px;
+}
+
+.suggestion {
+  justify-self: start;
+  border: 1px dashed var(--pz-ui-border);
+  background: transparent;
+  padding: 5px 9px;
+  font-size: 12px;
+  border-radius: calc(var(--pz-ui-radius) - 2px);
+  cursor: pointer;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.primary {
+  background: var(--pz-ui-accent);
+  border-color: var(--pz-ui-accent);
+  color: #ffffff;
+}

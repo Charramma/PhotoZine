@@ -53,7 +53,9 @@ export function PhotoImportPanel() {
    * 落盘由命令入口统一负责，写盘成败看顶栏的保存状态（FR-EDIT-02）。
    */
   const adopt = useCallback((photos: PhotoItem[]): void => {
-    applyDocumentCommand((document) => ({ ...document, photos: [...document.photos, ...photos] }))
+    applyDocumentCommand((document) => ({ ...document, photos: [...document.photos, ...photos] }), {
+      label: `导入 ${photos.length} 张照片`
+    })
   }, [])
 
   const apply = useCallback(
