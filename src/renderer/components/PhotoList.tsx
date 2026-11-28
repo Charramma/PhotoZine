@@ -13,7 +13,8 @@ import {
   type DragStartEvent
 } from '@dnd-kit/core'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { PHOTO_LIST, PZFILE_ROOT_PROJECT } from '@shared/domain/constants'
+import { PHOTO_LIST, PZFILE_ROOT_PROJECT, PROJECT_DIRS } from '@shared/domain/constants'
+import { derivedPath } from '@shared/domain/project/derivedFiles'
 import { descriptionSummary } from '@shared/domain/project/description'
 import {
   autoSortPhotos,
@@ -342,7 +343,7 @@ function Ghost({ photo, index }: { photo: PhotoItem; index: number }) {
 
 /** 缩略图缺失（缓存被清理）时留占位，不显示破图；重建入口属缓存管理（FR-PHOTO-06） */
 function Thumbnail({ photo }: { photo: PhotoItem }) {
-  const url = pzfileUrl(PZFILE_ROOT_PROJECT, `thumbnails/${photo.id}.jpg`)
+  const url = pzfileUrl(PZFILE_ROOT_PROJECT, derivedPath(PROJECT_DIRS.thumbnails, photo.id))
   const [failed, setFailed] = useState(false)
   if (url === null || failed) return <span className={styles.thumb} />
   return (

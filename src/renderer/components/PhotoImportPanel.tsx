@@ -1,5 +1,6 @@
 ﻿import { useCallback, useEffect, useRef, useState } from 'react'
-import { PZFILE_ROOT_PROJECT } from '@shared/domain/constants'
+import { PZFILE_ROOT_PROJECT, PROJECT_DIRS } from '@shared/domain/constants'
+import { derivedPath } from '@shared/domain/project/derivedFiles'
 import { userReason } from '@shared/domain/userError'
 import { pzfileUrl } from '@shared/fs/pzfileUrl'
 import type { PhotoItem } from '@shared/domain/project/schema'
@@ -218,7 +219,7 @@ export function PhotoImportPanel() {
             <ul className={styles.thumbs}>
               {stage.photos.map((photo) => (
                 <li key={photo.id} className={styles.thumb}>
-                  <img src={pzfileUrl(PZFILE_ROOT_PROJECT, `thumbnails/${photo.id}.jpg`) ?? ''} alt={photo.fileName} />
+                  <img src={pzfileUrl(PZFILE_ROOT_PROJECT, derivedPath(PROJECT_DIRS.thumbnails, photo.id)) ?? ''} alt={photo.fileName} />
                 </li>
               ))}
             </ul>

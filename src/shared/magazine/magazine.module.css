@@ -1,10 +1,17 @@
+/*
+ * 版面唯一实现的样式（总体设计稿 §4.1）：几何一律由 mm 的行内样式给到，
+ * 这里只放"如何呈现"的规则。禁止 `vw/vh`、`position: fixed/sticky` 与任何影响几何的动效 ——
+ * 它们在打印媒体下会走样（AGENTS.md §3.8）。
+ */
+
 .page {
   position: relative;
   width: var(--pz-page-w);
   height: var(--pz-page-h);
   background: var(--pz-paper);
   color: var(--pz-ink);
-  font-family: var(--pz-body-font, serif);
+  /* 版面不继承编辑器 UI 字体；模板没给到字体族时按口径回落衬线（AGENTS.md §3.9） */
+  font-family: var(--pz-page-font, serif);
   overflow: hidden;
 }
 
@@ -19,12 +26,39 @@
   height: 100%;
   object-fit: var(--pz-fit, cover);
   object-position: var(--pz-focus, 50% 50%);
+  /* 裁切缩放以视点为原点，预览与 PDF 同一算法（D-10） */
+  transform: scale(var(--pz-zoom, 1));
+  transform-origin: var(--pz-focus, 50% 50%);
 }
 
 .text {
   position: absolute;
   overflow: hidden;
-  font-size: var(--pz-font-size, 3.7mm);
-  line-height: var(--pz-line-height, 1.65);
+  font-family: var(--pz-font-family, serif);
+  font-weight: var(--pz-font-weight, 400);
+  font-size: var(--pz-font-size);
+  line-height: var(--pz-line-height);
+  letter-spacing: var(--pz-letter-spacing, 0);
   text-align: var(--pz-align, left);
+  /* 正文里的连续空格是真值（`parseRichText` 会把 nbsp 折成普通空格），不能被渲染折叠掉 */
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  hyphens: none;
+}
+
+/* 段间视觉间距由样式承担：按字号成比例，模板改字号它跟着改，不在源码里落死数值 */
+.text p {
+  margin: 0;
+}
+
+.text p + p {
+  margin-top: 0.9em;
+}
+
+.text strong {
+  font-weight: 700;
+}
+
+.text em {
+  font-style: italic;
 }

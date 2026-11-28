@@ -1,5 +1,7 @@
 import { z } from 'zod'
+import { DERIVED_TIER_NAMES } from '@shared/domain/constants'
 import { issueSchema } from '@shared/domain/project/invariants'
+import { templateSchema } from '@shared/domain/template/schema'
 import {
   forwardCompatibleDocumentSchema,
   photoSchema,
@@ -145,6 +147,16 @@ export const photoImportProgressSchema = z.object({
 })
 export type PhotoImportProgress = z.infer<typeof photoImportProgressSchema>
 
+/** 模板配置的类型就是模板契约本身，不在传输层再写一份形状（AGENTS.md §5.1） */
+export type { Template } from '@shared/domain/template/schema'
+
+/** 交给打印窗口的一份版面输入：文档快照 + 用哪一档派生图（§6 第 3 步） */
+export const printSnapshotSchema = z.object({
+  document: projectDocumentSchema,
+  tier: z.enum(DERIVED_TIER_NAMES)
+})
+export type PrintSnapshot = z.infer<typeof printSnapshotSchema>
+
 /** 应用菜单里由界面负责执行的命令：菜单只发意图，具体流程仍归各面板自己 */
 export const menuCommandSchema = z.enum(['open-project', 'import-photos', 'close-project'])
 export type MenuCommand = z.infer<typeof menuCommandSchema>
@@ -157,13 +169,23 @@ export const invokeContract = {
     input: z.void(),
     output: appInfoSchema
   },
+  /**
+   * 打印窗口渲染的是**当前文档的一份快照 + 指定派生档**（总体设计稿 §6 第 3 步"注入文档快照 + tier"）：
+   * 每次开窗都重建版面，绝不复用上一份，这是导出结果与界面一致的前提。
+   * 快照经主进程中转（打印窗口是另一个渲染进程，读不到编辑器窗口的 store）。
+   */
   'print-window:open': {
-    input: z.object({ pages: z.number().int().min(1).max(24) }),
+    input: printSnapshotSchema,
     output: z.object({ windowId: z.number().int() })
   },
-  /** 打印窗口自身上报"版面已渲染完成"，主进程据此广播给编辑器窗口 */
+  /** 打印窗口挂载后一次性取走快照：取不到就是窗口被重载过，界面报错而不是渲染一份来历不明的版面 */
+  'print-window:take': {
+    input: z.void(),
+    output: z.object({ snapshot: printSnapshotSchema.nullable() })
+  },
+  /** 打印窗口自身上报"版面已渲染完成"，主进程据此广播给编辑器窗口。0 页合法（尚未自动排版） */
   'print-window:report-ready': {
-    input: z.object({ pages: z.number().int().min(1) }),
+    input: z.object({ pages: z.number().int().min(0) }),
     output: z.void()
   },
   'print-window:close': {
@@ -199,6 +221,14 @@ export const invokeContract = {
   'photo:import-cancel': {
     input: z.object({ requestId: z.uuid() }),
     output: z.object({ cancelled: z.boolean() })
+  },
+  /**
+   * 取模板全量配置（几何、样式、字体与规则）：模板只有几 KB，直接整体给渲染进程，
+   * 由 `shared/magazine` 的渲染器按 `patternId` 取版式，界面不解析也不缓存第二份形状（D-08）。
+   */
+  'template:get': {
+    input: z.object({ id: z.string().min(1) }),
+    output: z.object({ template: templateSchema.nullable() })
   }
 } as const
 

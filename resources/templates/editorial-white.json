@@ -1,0 +1,206 @@
+{
+  "id": "editorial-white",
+  "name": "编辑留白",
+  "fonts": {
+    "serif-400": { "family": "PZ Serif", "file": "fonts/pz-serif-400.woff2", "weight": 400 },
+    "serif-700": { "family": "PZ Serif", "file": "fonts/pz-serif-700.woff2", "weight": 700 }
+  },
+  "styles": {
+    "title": { "fontKey": "serif-700", "sizeMm": 11, "lineHeight": 1.15 },
+    "dek": { "fontKey": "serif-400", "sizeMm": 4.6, "lineHeight": 1.5 },
+    "body": { "fontKey": "serif-400", "sizeMm": 3.7, "lineHeight": 1.7 },
+    "caption": { "fontKey": "serif-400", "sizeMm": 2.8, "lineHeight": 1.4, "letterSpacingMm": 0.12 },
+    "folio": { "fontKey": "serif-400", "sizeMm": 2.6, "lineHeight": 1.2, "align": "center" }
+  },
+  "folio": [
+    { "pageSize": "A4-portrait", "rect": { "x": 0, "y": 278, "w": 210, "h": 6 }, "styleRef": "folio" }
+  ],
+  "rules": {
+    "tiers": { "S": 30, "M": 120, "L": 300, "XL": 600 },
+    "weights": {
+      "emptySlot": 1000,
+      "orientationMismatch": 120,
+      "aspectMismatch": 60,
+      "textOverflow": 400,
+      "absorbGain": 30,
+      "starredEmphasis": 200
+    }
+  },
+  "patterns": [
+    {
+      "id": "cover-full",
+      "name": "满幅封面",
+      "role": "cover",
+      "pageSize": "A4-portrait",
+      "slotCount": 1,
+      "slots": [
+        {
+          "rect": { "x": 0, "y": 0, "w": 210, "h": 186 },
+          "accept": { "orientations": ["portrait", "square", "landscape"], "aspectRange": { "min": 0.95, "max": 1.35 } }
+        }
+      ],
+      "texts": [
+        {
+          "key": "title",
+          "rect": { "x": 22, "y": 202, "w": 166, "h": 26 },
+          "styleRef": "title",
+          "capacity": 24,
+          "binding": { "kind": "meta", "metaField": "name" }
+        },
+        {
+          "key": "dek",
+          "rect": { "x": 22, "y": 234, "w": 140, "h": 14 },
+          "styleRef": "dek",
+          "capacity": 50,
+          "binding": { "kind": "meta", "metaField": "subtitle" }
+        }
+      ],
+      "overflow": { "steps": ["shrink", "clip"], "minSizeMm": 4 }
+    },
+    {
+      "id": "hero-side",
+      "name": "整页大图 · 侧栏文字",
+      "role": "content",
+      "pageSize": "A4-portrait",
+      "slotCount": 1,
+      "slots": [
+        {
+          "rect": { "x": 0, "y": 0, "w": 126, "h": 297 },
+          "accept": { "orientations": ["portrait"], "aspectRange": { "min": 0.35, "max": 0.55 } }
+        }
+      ],
+      "texts": [
+        {
+          "key": "body",
+          "rect": { "x": 138, "y": 36, "w": 50, "h": 180 },
+          "styleRef": "body",
+          "capacity": 300,
+          "binding": { "kind": "photo-description", "slotIndex": 0 }
+        }
+      ],
+      "overflow": { "steps": ["shrink", "promote", "clip"] }
+    },
+    {
+      "id": "pair-stack",
+      "name": "上下双图 · 各带图注",
+      "role": "content",
+      "pageSize": "A4-portrait",
+      "slotCount": 2,
+      "slots": [
+        {
+          "rect": { "x": 22, "y": 24, "w": 166, "h": 100 },
+          "accept": { "orientations": ["landscape"], "aspectRange": { "min": 1.35, "max": 2.0 } }
+        },
+        {
+          "rect": { "x": 22, "y": 152, "w": 166, "h": 100 },
+          "accept": { "orientations": ["landscape"], "aspectRange": { "min": 1.35, "max": 2.0 } }
+        }
+      ],
+      "texts": [
+        {
+          "key": "caption-1",
+          "rect": { "x": 22, "y": 128, "w": 166, "h": 8 },
+          "styleRef": "caption",
+          "capacity": 90,
+          "binding": { "kind": "photo-description", "slotIndex": 0 }
+        },
+        {
+          "key": "caption-2",
+          "rect": { "x": 22, "y": 256, "w": 166, "h": 8 },
+          "styleRef": "caption",
+          "capacity": 90,
+          "binding": { "kind": "photo-description", "slotIndex": 1 }
+        }
+      ],
+      "overflow": { "steps": ["shrink", "clip"], "minSizeMm": 2.4 }
+    },
+    {
+      "id": "trio",
+      "name": "一大二小",
+      "role": "content",
+      "pageSize": "A4-portrait",
+      "slotCount": 3,
+      "slots": [
+        {
+          "rect": { "x": 22, "y": 24, "w": 166, "h": 118 },
+          "accept": { "orientations": ["landscape"], "aspectRange": { "min": 1.2, "max": 1.7 } }
+        },
+        {
+          "rect": { "x": 22, "y": 154, "w": 80, "h": 52 },
+          "accept": { "orientations": ["square", "landscape"], "aspectRange": { "min": 1.2, "max": 1.8 } }
+        },
+        {
+          "rect": { "x": 108, "y": 154, "w": 80, "h": 52 },
+          "accept": { "orientations": ["square", "landscape"], "aspectRange": { "min": 1.2, "max": 1.8 } }
+        }
+      ],
+      "texts": [
+        {
+          "key": "body",
+          "rect": { "x": 22, "y": 220, "w": 166, "h": 50 },
+          "styleRef": "body",
+          "capacity": 260,
+          "binding": { "kind": "photo-description", "slotIndex": 0 }
+        }
+      ],
+      "overflow": { "steps": ["shrink", "clip"] }
+    },
+    {
+      "id": "tall-pair",
+      "name": "并排竖图 · 长文在下",
+      "role": "content",
+      "pageSize": "A4-portrait",
+      "slotCount": 2,
+      "slots": [
+        {
+          "rect": { "x": 22, "y": 36, "w": 80, "h": 112 },
+          "accept": { "orientations": ["portrait"], "aspectRange": { "min": 0.6, "max": 0.8 } }
+        },
+        {
+          "rect": { "x": 108, "y": 36, "w": 80, "h": 112 },
+          "accept": { "orientations": ["portrait"], "aspectRange": { "min": 0.6, "max": 0.8 } }
+        }
+      ],
+      "texts": [
+        {
+          "key": "body",
+          "rect": { "x": 22, "y": 164, "w": 166, "h": 76 },
+          "styleRef": "body",
+          "capacity": 440,
+          "binding": { "kind": "photo-description", "slotIndex": 0 }
+        },
+        {
+          "key": "caption",
+          "rect": { "x": 22, "y": 248, "w": 166, "h": 8 },
+          "styleRef": "caption",
+          "capacity": 90,
+          "binding": { "kind": "photo-description", "slotIndex": 1 }
+        }
+      ],
+      "overflow": { "steps": ["shrink", "clip"], "minSizeMm": 2.4 }
+    },
+    {
+      "id": "essay",
+      "name": "长文独占 · 图在顶",
+      "role": "content",
+      "pageSize": "A4-portrait",
+      "slotCount": 1,
+      "slots": [
+        {
+          "rect": { "x": 0, "y": 0, "w": 210, "h": 94 },
+          "accept": { "orientations": ["landscape"], "aspectRange": { "min": 1.8, "max": 2.8 } }
+        }
+      ],
+      "texts": [
+        {
+          "key": "body",
+          "rect": { "x": 22, "y": 112, "w": 120, "h": 150 },
+          "styleRef": "body",
+          "capacity": 620,
+          "binding": { "kind": "photo-description", "slotIndex": 0 }
+        }
+      ],
+      "overflow": { "steps": ["shrink", "clip"] }
+    }
+  ]
+}

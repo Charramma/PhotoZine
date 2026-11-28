@@ -26,7 +26,9 @@ export function registerPzfileScheme(): void {
   protocol.registerSchemesAsPrivileged([
     {
       scheme: PZFILE_SCHEME,
-      privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true }
+      // `corsEnabled`：字体是 CORS-required 资源，打印入口（file:// 页面）跨源取 `pzfile://app/…`
+      // 的 woff2 时必须走 CORS 协商，缺了它 `@font-face` 直接以 error 收场（图片不受影响）
+      privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true }
     }
   ])
 }
@@ -51,7 +53,12 @@ export function setupPzfileProtocol(): void {
     if (target === null) return new Response('forbidden', { status: 403 })
 
     try {
-      return await net.fetch(pathToFileURL(target).toString())
+      const fetched = await net.fetch(pathToFileURL(target).toString())
+      // 只放行读取，不给写回：本应用没有"别的源来访问项目文件"的场景，
+      // 通配符只意味着本机任一渲染窗口都能取到自己被授权根内的字节（AGENTS.md §3.2、§3.3）
+      const headers = new Headers(fetched.headers)
+      headers.set('Access-Control-Allow-Origin', '*')
+      return new Response(fetched.body, { status: fetched.status, statusText: fetched.statusText, headers })
     } catch {
       // file:// 取不到即视为不存在；T3 导入管线会按需细分权限与损坏错误
       return new Response('not found', { status: 404 })

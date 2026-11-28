@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { PROJECT_DIRS, PROJECT_FILES, PROJECT_SKELETON_DIRS } from '@shared/domain/constants'
 import { makeDocument, makeDocumentJson, PHOTO_IDS } from '@shared/domain/project/__fixtures__/document'
-import type { PatternLookup } from '@shared/domain/project/invariants'
+import type { PatternLookupForTemplate } from '@shared/domain/project/invariants'
 import { projectDocumentSchema, type ProjectDocument } from '@shared/domain/project/schema'
 import type { LockOwner } from './projectLock'
 import { projectPath } from './projectPath'
@@ -12,7 +12,8 @@ import { closeProject, openProject, saveProject, type OpenedProject } from './pr
 
 /** 真实磁盘目录 + 真实文件，不使用内存桩（AGENTS.md §2.2） */
 
-const noPatterns: PatternLookup = () => undefined
+/** 无任何版式声明：所有 patternId 都算未知，只触发 I-08 告警 */
+const noPatterns: PatternLookupForTemplate = () => () => undefined
 
 const created: string[] = []
 

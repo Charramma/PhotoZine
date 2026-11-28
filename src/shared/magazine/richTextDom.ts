@@ -1,10 +1,17 @@
 import type { RichText, TextBlock, TextRun } from '@shared/domain/project/schema'
 
 /**
- * 富文本契约 ⇄ 编辑现场（contenteditable DOM）的双向映射（总体设计稿 D-07）。
+ * 富文本契约 ⇄ HTML 的唯一映射（总体设计稿 D-07）：版面渲染与编辑现场共用同一份标记规则，
+ * 不存在"预览里加粗、编辑时不加粗"这类分叉。
  *
- * 放在渲染层而不是 `shared/domain`：这份映射认识 DOM，而 `shared/domain` 由主进程侧
- * 一起编译（tsconfig.node.json 不带 `dom` lib），契约逻辑留在 shared、界面适配留在这里。
+ * 放在 `shared/magazine` 而不是 `shared/domain`：这份映射认识 DOM，
+ * 而 `shared/domain` 由主进程侧一起编译（tsconfig.node.json 不带 `dom` lib）；
+ * 版面层是唯一实现，编辑器向它借规则，而不是反过来。
+ *
+ * 三个出口：
+ * - `richTextHtml`：契约 → 规范标记串（版面用，空契约就是空串）
+ * - `renderRichText`：把上面那串写进 contenteditable 容器（编辑现场多一个可落脚光标的位置）
+ * - `parseRichText`：编辑现场 → 契约
  *
  * 解析侧只认能力集：段落、粗体、斜体、左/中/右对齐、段内软换行。
  * 其余标记（链接、颜色、下划线、字号、列表、图片、表格）一律**只取文字**，
@@ -122,34 +129,42 @@ export function parseRichText(root: HTMLElement): RichText {
   return { blocks }
 }
 
-/** 契约 → 编辑现场 */
-export function renderRichText(container: HTMLElement, text: RichText): void {
-  const paragraphs: HTMLElement[] = []
+/** 文字片段的 HTML 转义：版面里的正文一律按文本处理，标记只由能力集产生 */
+function escapeText(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/**
+ * 契约 → 规范标记串（版面渲染用它）。
+ * `align: 'left'` 不落 style，与规范形里"缺省对齐不写字段"一致；
+ * 段间视觉间距是样式的职责（模板 `styles`），不在标记里塞 margin。
+ */
+export function richTextHtml(text: RichText): string {
+  let html = ''
   for (const block of text.blocks) {
-    const paragraph = document.createElement('p')
-    if (block.align !== undefined) paragraph.style.textAlign = block.align
+    const align = block.align === undefined || block.align === 'left' ? '' : ` style="text-align:${block.align}"`
+    let content = ''
     for (const run of block.runs) {
-      if (run.breakBefore) paragraph.appendChild(document.createElement('br'))
-      let node: Node = document.createTextNode(run.text)
-      if (run.italic) {
-        const em = document.createElement('em')
-        em.appendChild(node)
-        node = em
-      }
-      if (run.bold) {
-        const strong = document.createElement('strong')
-        strong.appendChild(node)
-        node = strong
-      }
-      paragraph.appendChild(node)
+      if (run.breakBefore) content += '<br>'
+      let fragment = escapeText(run.text)
+      if (run.italic) fragment = `<em>${fragment}</em>`
+      if (run.bold) fragment = `<strong>${fragment}</strong>`
+      content += fragment
     }
-    paragraphs.push(paragraph)
+    html += `<p${align}>${content}</p>`
   }
-  // 空描述也要有地方落脚光标
-  if (paragraphs.length === 0) {
-    const paragraph = document.createElement('p')
-    paragraph.appendChild(document.createElement('br'))
-    paragraphs.push(paragraph)
-  }
-  container.replaceChildren(...paragraphs)
+  return html
+}
+
+/** 编辑现场比版面多一条：空描述也要有地方落脚光标 */
+export function renderRichText(container: HTMLElement, text: RichText): void {
+  container.innerHTML = richTextHtml(text) || '<p><br></p>'
+}
+
+/**
+ * 没有富文本结构的字段（项目名、副题、页码）也走同一套标记规则，
+ * 不在版面里另写一份 `textContent` 拼装 —— 转义与段落只有一条路（AGENTS.md §2.2）。
+ */
+export function plainTextHtml(value: string): string {
+  return richTextHtml({ blocks: value === '' ? [] : [{ runs: [{ text: value }] }] })
 }

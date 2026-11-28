@@ -8,11 +8,13 @@ import {
   type EventPayload,
   type InvokeChannel,
   type InvokeInput,
-  type InvokeOutput
+  type InvokeOutput,
+  type PrintSnapshot
 } from '@shared/ipc/contract'
 import { cancelPhotoImport, runPhotoImport } from './image/importJobs'
 import { closeProject, openProject, saveProject } from './fs/projectStore'
 import { grantPzfileRoot, revokePzfileRoot } from './fs/pzfile'
+import { getTemplate, patternLookupForTemplate } from './templates/registry'
 import { closePrintWindow, createPrintWindow, getEditorWindow } from './windows'
 
 interface HandleContext {
@@ -59,6 +61,13 @@ async function askOpenDialog(options: Electron.OpenDialogOptions): Promise<Elect
 
 /** 所有图片扩展名摊平成一个列表，供文件选择器过滤；由导入准入表派生，白名单只此一份（AGENTS.md §2.2） */
 
+/**
+ * 待渲染的版面输入（文档快照 + 派生档）：打印窗口是另一个渲染进程，读不到编辑器窗口的 store，
+ * 由主进程中转一次（总体设计稿 §6 第 3 步）。窗口销毁或主动关闭时一并丢掉，
+ * 下一次开窗必须重新注入，绝不拿上一本的版面去打印。
+ */
+let pendingPrint: PrintSnapshot | null = null
+
 export function registerIpcHandlers(): void {
   handle('app:get-info', () => ({
     name: app.getName(),
@@ -70,15 +79,27 @@ export function registerIpcHandlers(): void {
     packaged: app.isPackaged
   }))
 
-  handle('print-window:open', ({ pages }) => ({ windowId: createPrintWindow(pages).id }))
+  handle('print-window:open', (snapshot) => {
+    pendingPrint = snapshot
+    return { windowId: createPrintWindow().id }
+  })
+
+  handle('print-window:take', () => {
+    const snapshot = pendingPrint
+    pendingPrint = null
+    return { snapshot }
+  })
 
   handle('print-window:report-ready', ({ pages }, context) => {
     notifyEditor('print-window:ready', { windowId: context.senderId, pages, at: new Date().toISOString() })
   })
 
   handle('print-window:close', () => {
+    pendingPrint = null
     closePrintWindow()
   })
+
+  handle('template:get', ({ id }) => ({ template: getTemplate(id) ?? null }))
 
   handle('dialog:pick-project-folder', async () => {
     const picked = await askOpenDialog({
@@ -99,9 +120,9 @@ export function registerIpcHandlers(): void {
     return { files: picked.canceled ? [] : picked.filePaths }
   })
 
-  // 模板注册表在 T6 落地；在那之前所有 patternId 都算未知版式，按 I-08 只告警、不猜槽位数
+  // 版式声明按文档所用的模板取（D-08）：模板不存在时全部按"未知版式"处理，校验器只告警、不猜槽位数
   handle('project:open', async ({ root }) => {
-    const outcome = await openProject(root, () => undefined)
+    const outcome = await openProject(root, patternLookupForTemplate)
     if (outcome.kind === 'opened') grantPzfileRoot(PZFILE_ROOT_PROJECT, outcome.project.root)
     // 会话由主进程定调，编辑器窗口镜像它：谁发起打开都一样，界面不自己记一份
     notifyEditor('project:session', outcome)

@@ -6,14 +6,14 @@ import { randomUUID } from 'node:crypto'
  * 形状的唯一真值是 `src/shared/domain/project/schema.ts`，这里只是它的一个实例；
  * 写错或漂移不需要额外的守卫用例 —— `project:open` 会按契约校验并拒绝，冒烟随之失败。
  *
- * `templateId` 指向 T6 才落地的模板注册表：在那之前所有版式都算未知，
- * 校验器按不变式 I-08 只告警不猜槽位数，因此空文档可以照常打开。
+ * `templateId` 用随包发布的「编辑留白」：模板注册表在启动时就把它读进内存（D-08），
+ * 空文档没有页，版式查询用不上，但模板身份从这里开始就是真的。
  */
-export function emptyProject({ name, now = new Date().toISOString(), id = randomUUID() }) {
+export function emptyProject({ name, subtitle = '', now = new Date().toISOString(), id = randomUUID() }) {
   return {
     schemaVersion: 1,
-    meta: { id, name, subtitle: '', coverPhotoId: null, createdAt: now, updatedAt: now },
-    layout: { templateId: 'travel-chronicle', pageSize: 'A4-portrait', showPageNumbers: true },
+    meta: { id, name, subtitle, coverPhotoId: null, createdAt: now, updatedAt: now },
+    layout: { templateId: 'editorial-white', pageSize: 'A4-portrait', showPageNumbers: true },
     export: { quality: 'dpi300', includeCover: true },
     photos: [],
     pages: []

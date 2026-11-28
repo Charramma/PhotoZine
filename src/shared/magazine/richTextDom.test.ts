@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { parseRichText, renderRichText } from './richTextDom'
+import { parseRichText, renderRichText, richTextHtml } from './richTextDom'
 import { richTextSchema, type RichText } from '@shared/domain/project/schema'
 
 /**
@@ -138,6 +138,44 @@ describe('renderRichText', () => {
     expect(paragraph?.style.textAlign).toBe('center')
     expect(paragraph?.querySelector('strong > em')?.textContent).toBe('粗斜')
     expect(node.textContent).toBe('粗斜普通')
+  })
+})
+
+describe('richTextHtml：版面用的规范标记串', () => {
+  it('空契约就是空串，不留占位段落', () => {
+    expect(richTextHtml({ blocks: [] })).toBe('')
+  })
+
+  it('缺省对齐不落 style，显式对齐才落', () => {
+    expect(richTextHtml({ blocks: [{ runs: [{ text: '左' }] }] })).toBe('<p>左</p>')
+    expect(richTextHtml({ blocks: [{ align: 'right', runs: [{ text: '右' }] }] })).toBe(
+      '<p style="text-align:right">右</p>'
+    )
+  })
+
+  it('软换行成 br，粗斜嵌套顺序固定为 strong > em', () => {
+    expect(richTextHtml({ blocks: [{ runs: [{ text: '甲' }, { text: '乙', bold: true, breakBefore: true }] }] })).toBe(
+      '<p>甲<br><strong>乙</strong></p>'
+    )
+    expect(richTextHtml({ blocks: [{ runs: [{ text: '丙', bold: true, italic: true }] }] })).toBe(
+      '<p><strong><em>丙</em></strong></p>'
+    )
+  })
+
+  it('正文按文本转义，标记只由能力集产生', () => {
+    expect(richTextHtml({ blocks: [{ runs: [{ text: '<img src=x onerror=alert(1)>&"' }] }] })).toBe(
+      '<p>&lt;img src=x onerror=alert(1)&gt;&amp;"</p>'
+    )
+    // 转义后的串再解析回来仍是同一段文字，不会因为实体而多出一个空格
+    expect(parseRichText(host(richTextHtml({ blocks: [{ runs: [{ text: '<b>粗体字面量</b>' }] }] })))).toEqual({
+      blocks: [{ runs: [{ text: '<b>粗体字面量</b>' }] }]
+    })
+  })
+
+  it('编辑现场比版面多一条：空描述也要有地方落脚光标', () => {
+    const node = mounted({ blocks: [] })
+    expect(node.innerHTML).toBe('<p><br></p>')
+    expect(richTextHtml({ blocks: [] })).toBe('')
   })
 })
 

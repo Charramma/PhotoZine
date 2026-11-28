@@ -3,6 +3,7 @@ import { PZFILE_ROOT_APP, PZFILE_SCHEME } from '@shared/domain/constants'
 import { grantPzfileRoot, registerPzfileScheme, setupPzfileProtocol } from './fs/pzfile'
 import { registerIpcHandlers } from './ipc'
 import { setupApplicationMenu } from './menu'
+import { initTemplateRegistry } from './templates/registry'
 import { createEditorWindow, getEditorWindow } from './windows'
 
 // 特权协议声明必须在 app ready 之前完成
@@ -25,6 +26,8 @@ async function bootstrap(): Promise<void> {
   // 开发期只授权应用自身目录，用于验证协议与越界拦截；项目根由打开项目的流程在持有项目锁后授权
   grantPzfileRoot(PZFILE_ROOT_APP, app.getAppPath())
   setupPzfileProtocol()
+  // 模板要先成表：打开项目时的版式声明与界面的模板取用都依赖它（D-08）
+  await initTemplateRegistry()
   registerIpcHandlers()
   setupApplicationMenu()
   createEditorWindow()

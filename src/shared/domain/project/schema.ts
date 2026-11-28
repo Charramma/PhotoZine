@@ -132,9 +132,13 @@ const pageTextCommon = {
   fontSizeUsed: z.number().positive().optional()
 }
 
+/** 可进版面的项目级字段：模板的文字块绑定与文档共用这一份清单（D-08） */
+export const projectMetaFieldSchema = z.enum(['name', 'subtitle'])
+export type ProjectMetaField = z.infer<typeof projectMetaFieldSchema>
+
 export const pageTextSchema = z.discriminatedUnion('kind', [
   z.object({ ...pageTextCommon, kind: z.literal('photo-description'), photoId: idSchema }),
-  z.object({ ...pageTextCommon, kind: z.literal('meta'), metaField: z.enum(['name', 'subtitle']) })
+  z.object({ ...pageTextCommon, kind: z.literal('meta'), metaField: projectMetaFieldSchema })
 ])
 export type PageText = z.infer<typeof pageTextSchema>
 

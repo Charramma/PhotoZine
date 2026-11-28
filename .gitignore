@@ -16,6 +16,8 @@ coverage/
 *.log
 .screenshots/
 .trae-html-share-packages/
+# 版面视觉稿的产出（由 `npm run proof` 随时重建的评审稿，不入库）
+proof/
 .DS_Store
 Thumbs.db
 desktop.ini

@@ -1,104 +1,33 @@
-import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { createRequire } from 'node:module'
 import { emptyProject } from './emptyProject.mjs'
+import { SAMPLE_SHAPES, fixturePages, sampleDescription } from './layoutFixture.mjs'
+import {
+  SHARP,
+  callInEditor,
+  connect,
+  editorTarget,
+  launchApp,
+  printTarget,
+  sleep,
+  stopApp,
+  waitFor
+} from './appDriver.mjs'
 
 /**
  * 冒烟验证：用构建产物以生产路径（file://）启动应用，经 CDP 断言
  * 两窗口、IPC 往返、pzfile 协议与越界拦截、打印入口版面渲染，
  * 以及导入管线在**真实项目目录 + 真实编码文件**上的落盘结果（AGENTS.md §2.2、§7.3）。
  * 视觉观感不在此判定，版面质感由模板视觉稿评审与人工确认负责。
+ * 起应用与连窗口的管道在 `appDriver.mjs`，与版面视觉稿共用一份。
  */
 
-const require = createRequire(import.meta.url)
-const ELECTRON_BIN = require('electron')
-const SHARP = require('sharp')
-const PORT = 9333
-const DEBUG_BASE = `http://127.0.0.1:${PORT}`
-
 const checks = []
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function record(name, pass, detail = '') {
   checks.push({ name, pass, detail })
-}
-
-async function pageTargets() {
-  try {
-    const response = await fetch(`${DEBUG_BASE}/json/list`)
-    const list = await response.json()
-    return list.filter((item) => item.type === 'page')
-  } catch {
-    return []
-  }
-}
-
-async function waitFor(description, task, timeoutMs = 25000) {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    const value = await task()
-    if (value) return value
-    if (Date.now() > deadline) throw new Error(`等待超时：${description}`)
-    await sleep(200)
-  }
-}
-
-function connect(webSocketDebuggerUrl) {
-  return new Promise((resolve, reject) => {
-    const socket = new WebSocket(webSocketDebuggerUrl)
-    const pending = new Map()
-    let nextId = 1
-
-    const send = (method, params = {}) =>
-      new Promise((resolveCall, rejectCall) => {
-        const id = nextId
-        nextId += 1
-        pending.set(id, (message) => {
-          if (message.error) rejectCall(new Error(`${method}: ${message.error.message}`))
-          else resolveCall(message.result)
-        })
-        socket.send(JSON.stringify({ id, method, params }))
-      })
-
-    const session = {
-      send,
-      async evaluate(expression) {
-        const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
-        if (result.exceptionDetails) {
-          throw new Error(`页面脚本异常：${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text}`)
-        }
-        return result.result.value
-      },
-      close() {
-        if (socket.readyState === WebSocket.OPEN) socket.close()
-      }
-    }
-
-    socket.addEventListener('open', () => resolve(session))
-    socket.addEventListener('error', () => reject(new Error(`CDP 连接失败：${webSocketDebuggerUrl}`)))
-    socket.addEventListener('message', (event) => {
-      const message = JSON.parse(event.data)
-      const handler = pending.get(message.id)
-      if (handler) {
-        pending.delete(message.id)
-        handler(message)
-      }
-    })
-  })
-}
-
-/** 在编辑器窗口里调一次跨进程通道：调用失败也返回结果对象，让单项断言不中断整个冒烟 */
-async function callInEditor(session, channel, input) {
-  try {
-    return await session.evaluate(
-      `window.pz.invoke(${JSON.stringify(channel)}, ${input === undefined ? 'undefined' : JSON.stringify(input)})`
-    )
-  } catch (error) {
-    return { failure: error.message }
-  }
 }
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
@@ -760,18 +689,134 @@ async function runDescriptionChecks(editorSession) {
   }
 }
 
-const app = spawn(ELECTRON_BIN, [process.cwd(), `--remote-debugging-port=${PORT}`, '--remote-allow-origins=*'], {
-  stdio: 'inherit'
-})
+/**
+ * T6 的真实环境验收（总体设计稿 §4.1、§4.5，AGENTS.md §3.7）：打印入口以随包模板 + 真实派生图
+ * 渲染真实文档，断言页数、mm 几何、内置字体确实加载、取图走 `pzfile` 且打印入口里没有叠加层。
+ *
+ * 自动排版属 T7，这里把 `pages` 当作**外部改动**写进项目文件再重开：
+ * 读的仍是应用的迁移 + 契约 + 不变式通路，渲染的仍是唯一那份版面实现，没有为评审另开一条路。
+ */
+async function runLayoutChecks(editorSession) {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'pz-smoke-layout-'))
+  const projectRoot = path.join(workspace, '版面项目')
+  const cameraCard = path.join(workspace, '相机卡')
+  let printSession = null
+  try {
+    await mkdir(projectRoot, { recursive: true })
+    await mkdir(cameraCard, { recursive: true })
+    await writeFile(
+      path.join(projectRoot, 'project.json'),
+      JSON.stringify(emptyProject({ name: '编辑留白 · 版面', subtitle: '一页一景' }), null, 2),
+      'utf8'
+    )
+
+    const sources = []
+    for (const [index, shape] of SAMPLE_SHAPES.entries()) {
+      const file = path.join(cameraCard, shape.file)
+      sources.push(file)
+      await SHARP({
+        create: { width: shape.width, height: shape.height, channels: 3, background: `hsl(${shape.hue} 45% ${34 + index * 4}%)` }
+      })
+        .jpeg({ quality: 72 })
+        .toFile(file)
+    }
+
+    const opened = await callInEditor(editorSession, 'project:open', { root: projectRoot })
+    const imported = await callInEditor(editorSession, 'photo:import', {
+      requestId: randomUUID(),
+      root: projectRoot,
+      files: sources,
+      duplicatePolicy: 'ask',
+      existingHashes: []
+    })
+    const photoIds = imported.photos.map((photo) => photo.id)
+    await callInEditor(editorSession, 'project:save', {
+      root: projectRoot,
+      document: { ...opened.project.document, photos: imported.photos }
+    })
+    await callInEditor(editorSession, 'project:close', { root: projectRoot })
+
+    // 版式夹具按"照片在数组里的序号"选图，槽位内容才与模板声明的朝向对得上；
+    // 描述也一并补上，版面里的粗体/斜体才有东西可渲染（导入的照片本身没有描述）
+    const disk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    disk.photos = disk.photos.map((photo, index) => ({ ...photo, description: sampleDescription(index) }))
+    disk.pages = fixturePages(photoIds)
+    await writeFile(path.join(projectRoot, 'project.json'), JSON.stringify(disk, null, 2), 'utf8')
+
+    const reopened = await callInEditor(editorSession, 'project:open', { root: projectRoot })
+    const pages = reopened.project.document.pages.length
+    record('夹具页序列通过契约与不变式校验', reopened.kind === 'opened' && pages === 6, `打开 ${reopened.kind}，${pages} 页`)
+
+    await editorSession.evaluate(`document.querySelector('[data-smoke="open-print"]').click()`)
+    const target = await waitFor('打印窗口出现', async () => await printTarget())
+    record('编辑器与打印两个窗口同时存在', true, `print windowId=${target.id.slice(0, 8)}`)
+    printSession = await connect(target.webSocketDebuggerUrl)
+
+    const printState = await waitFor('打印窗口版面与图片就绪', async () => {
+      const value = await printSession.evaluate(`document && document.body ? ({
+        pages: document.querySelectorAll('.pz-page').length,
+        overlays: document.querySelectorAll('.pz-editor-only').length,
+        pageWidthPx: Math.round(parseFloat(getComputedStyle(document.querySelector('.pz-page')).width) * 100) / 100,
+        slotWidthsPx: [...new Set([...document.querySelectorAll('.pz-slot')].map((el) => Math.round(parseFloat(getComputedStyle(el).width) * 100) / 100))].sort((a, b) => a - b),
+        textFont: getComputedStyle(document.querySelector('.pz-text')).fontFamily,
+        textSizePx: Math.round(parseFloat(getComputedStyle(document.querySelector('.pz-text')).fontSize) * 100) / 100,
+        serif400: document.fonts.check('4.6mm "PZ Serif"'),
+        serif700: document.fonts.check('11mm "PZ Serif"'),
+        loadedFamilies: [...document.fonts].map((face) => face.family + ' ' + face.weight + ' ' + face.status),
+        images: document.images.length,
+        imagesLoaded: [...document.images].length > 0 && [...document.images].every((img) => img.complete && img.naturalWidth > 0),
+        imageRoots: [...new Set([...document.images].map((img) => new URL(img.src).hostname))],
+        strongCount: document.querySelectorAll('.pz-text strong').length,
+        emCount: document.querySelectorAll('.pz-text em').length,
+        folioCount: [...document.querySelectorAll('.pz-text')].filter((el) => /^\\d+$/.test(el.textContent.trim())).length
+      }) : null`)
+      return value && value.pages === 6 && value.imagesLoaded ? value : null
+    })
+
+    record('打印入口按文档渲染 6 个版面页', printState.pages === pages, `实际 ${printState.pages} 页`)
+    record('打印入口不渲染编辑器叠加层', printState.overlays === 0, `叠加层 ${printState.overlays} 个`)
+    // mm → px 的唯一换算（96dpi）：210mm 页宽与 80/126/166mm 三种槽位宽都要分毫不差，
+    // 换算走样（视口单位、zoom、被继承的 UI 字号）都会在这里露出来
+    const MM = 96 / 25.4
+    record('页宽按 mm 生效（210mm）', Math.abs(printState.pageWidthPx - 210 * MM) < 0.6, `${printState.pageWidthPx}px`)
+    const wantSlots = [80, 126, 166, 210]
+    const slotOk =
+      printState.slotWidthsPx.length === wantSlots.length &&
+      wantSlots.every((mm) => printState.slotWidthsPx.some((px) => Math.abs(px - mm * MM) < 0.6))
+    record('四种槽位宽都按 mm 生效（80/126/166/210mm）', slotOk, printState.slotWidthsPx.join(', '))
+    record(
+      '版面字体是内置的 PZ Serif 而非系统字体',
+      printState.textFont.includes('PZ Serif') && printState.serif400 === true && printState.serif700 === true,
+      `${printState.textFont}；已加载 ${printState.loadedFamilies.join(' / ')}`
+    )
+    record('字号按 mm 生效（正文 4.6mm 的首个文字块）', printState.textSizePx > 10, `${printState.textSizePx}px`)
+    record('经 pzfile 项目根取派生图', printState.imagesLoaded === true && printState.imageRoots.length === 1 && printState.imageRoots[0] === 'project', `${printState.images} 张，根 ${printState.imageRoots.join(',')}`)
+    record('富文本的粗体与斜体进到版面 DOM', printState.strongCount > 0 && printState.emCount > 0, `strong ${printState.strongCount}，em ${printState.emCount}`)
+    record('页码按模板声明渲染且封面不排页码', printState.folioCount === pages - 1, `页码 ${printState.folioCount} 处 / ${pages} 页`)
+
+    const eventLine = await waitFor('打印窗口回执广播回编辑器', async () => {
+      const lines = await editorSession.evaluate(
+        `document ? [...document.querySelectorAll('[data-smoke="events"] li')].map((li) => li.textContent) : []`
+      )
+      return lines.find((line) => line.includes(`渲染 ${pages} 页`)) ?? null
+    })
+    record('渲染进程 → 主进程 → 另一窗口的事件链', true, eventLine)
+
+    await callInEditor(editorSession, 'print-window:close')
+    await callInEditor(editorSession, 'project:close', { root: projectRoot })
+  } finally {
+    printSession?.close()
+    await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined)
+  }
+}
+
+const app = launchApp()
 let editorSession = null
-let printSession = null
 let interruption = null
 
 try {
-  const editorTarget = await waitFor('编辑器窗口', async () =>
-    (await pageTargets()).find((target) => target.url.endsWith('index.html') && !target.url.includes('print/'))
-  )
-  editorSession = await connect(editorTarget.webSocketDebuggerUrl)
+  const target = await waitFor('编辑器窗口', async () => await editorTarget())
+  editorSession = await connect(target.webSocketDebuggerUrl)
 
   const infoShown = await waitFor('IPC 应用信息上屏', async () =>
     (await editorSession.evaluate(`document?.body ? document.body.innerText.includes('运行环境') : false`)) ? true : null
@@ -789,42 +834,10 @@ try {
   record('pzfile 拒绝越出授权根（编码 ..）', verdicts.traversal === 'pass', `traversal=${verdicts.traversal}`)
   record('pzfile 不存在的文件不放行', verdicts.missing === 'pass', `missing=${verdicts.missing}`)
 
-  await editorSession.evaluate(`document.querySelector('[data-smoke="open-print"]').click()`)
-
-
-  const printTarget = await waitFor('打印窗口出现', async () =>
-    (await pageTargets()).find((target) => target.url.includes('print/index.html'))
-  )
-  record('编辑器与打印两个窗口同时存在', true, `print windowId=${printTarget.id.slice(0, 8)}`)
-
-  printSession = await connect(printTarget.webSocketDebuggerUrl)
-  const printState = await waitFor('打印窗口版面与图片就绪', async () => {
-    const value = await printSession.evaluate(
-      `document && document.body ? ({
-        pages: document.querySelectorAll('.pz-page').length,
-        overlays: document.querySelectorAll('.pz-editor-only').length,
-        overlayHidden: [...document.querySelectorAll('.pz-editor-only')].every((el) => getComputedStyle(el).display === 'none'),
-        images: document.images.length,
-        imagesLoaded: [...document.images].length > 0 && [...document.images].every((img) => img.complete && img.naturalWidth > 0)
-      }) : null`
-    )
-    return value && value.pages > 0 && value.imagesLoaded ? value : null
-  })
-  record('打印入口渲染 2 个版面页', printState.pages === 2, `实际 ${printState.pages} 页`)
-  record('编辑叠加层在打印入口隐藏', printState.overlays > 0 && printState.overlayHidden === true, `叠加层 ${printState.overlays} 个`)
-  record('打印入口经 pzfile 取图成功', printState.imagesLoaded === true, `${printState.images} 张图片`)
-
-  const eventLine = await waitFor('打印窗口回执广播回编辑器', async () => {
-    const lines = await editorSession.evaluate(
-      `document ? [...document.querySelectorAll('[data-smoke="events"] li')].map((li) => li.textContent) : []`
-    )
-    return lines.find((line) => line.includes('渲染 2 页')) ?? null
-  })
-  record('渲染进程 → 主进程 → 另一窗口的事件链', true, eventLine)
-
   await runImportChecks(editorSession)
   await runOrderChecks(editorSession)
   await runDescriptionChecks(editorSession)
+  await runLayoutChecks(editorSession)
 } catch (error) {
   interruption = error
   if (editorSession) {
@@ -833,12 +846,7 @@ try {
   }
 } finally {
   editorSession?.close()
-  printSession?.close()
-  if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(app.pid), '/T', '/F'], { stdio: 'ignore' })
-  } else {
-    app.kill()
-  }
+  stopApp(app)
 }
 
 for (const check of checks) {

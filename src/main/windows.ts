@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { BrowserWindow, app } from 'electron'
 import { EDITOR_WINDOW, PRINT_WINDOW } from '@shared/domain/constants'
+import { APP_RESOURCES_ROOT } from './appResources'
 
 const preloadPath = path.join(__dirname, '../preload/index.js')
 
@@ -8,7 +9,7 @@ const preloadPath = path.join(__dirname, '../preload/index.js')
  * 窗口与任务栏图标（自绘资产，源文件 `resources/icon/photozine.svg`）。
  * 开发期直接从仓库资源目录读；打包产物里的多帧 `.ico` 由 electron-builder 从这张 256 方图生成（T13）。
  */
-const appIcon = path.join(__dirname, '../../resources/icon/photozine-256.png')
+const appIcon = path.join(APP_RESOURCES_ROOT, 'icon', 'photozine-256.png')
 
 let editorWindow: BrowserWindow | null = null
 let printWindow: BrowserWindow | null = null
@@ -65,8 +66,9 @@ export function getEditorWindow(): BrowserWindow | null {
 /**
  * 打印窗口每次重建：上一份版面绝不复用，
  * 这是导出结果与当前文档一致的前提（总体设计稿 §6）。
+ * 要渲染的文档快照由 `ipc.ts` 暂存，窗口挂载后自己来取（另一个渲染进程读不到编辑器的 store）。
  */
-export function createPrintWindow(pages: number): BrowserWindow {
+export function createPrintWindow(): BrowserWindow {
   printWindow?.destroy()
 
   printWindow = new BrowserWindow({
@@ -80,7 +82,7 @@ export function createPrintWindow(pages: number): BrowserWindow {
     printWindow = null
   })
 
-  loadRendererEntry(printWindow, 'print/index.html', { pages: String(pages) })
+  loadRendererEntry(printWindow, 'print/index.html')
   return printWindow
 }
 

@@ -36,8 +36,25 @@ export const PROJECT_DIRS = {
   scratch: '.tmp'
 } as const
 
+/** 项目内固定目录的取值类型：任何要"按档位取派生图"的接口都用它，不接受自由字符串 */
+export type ProjectDir = (typeof PROJECT_DIRS)[keyof typeof PROJECT_DIRS]
+
 /** 打开项目时保证存在的目录骨架 */
 export const PROJECT_SKELETON_DIRS: readonly string[] = Object.values(PROJECT_DIRS)
+
+/**
+ * 派生档（总体设计稿 §5）：界面与导出都按**档名**说话，不在各处自拼目录，
+ * 避免"预览取的那一档"与"导出写的那一档"长得不一样。
+ * 打印档随 T11 生成；预览档随按需补齐落地；在那之前版面只能取缩略图档。
+ */
+export const DERIVED_TIER_NAMES = ['thumb', 'preview', 'print'] as const
+export type DerivedTier = (typeof DERIVED_TIER_NAMES)[number]
+
+export const DERIVED_TIERS: Record<DerivedTier, ProjectDir> = {
+  thumb: PROJECT_DIRS.thumbnails,
+  preview: PROJECT_DIRS.derivedPreview,
+  print: PROJECT_DIRS.derivedPrint
+}
 
 /**
  * 项目锁心跳间隔与陈旧阈值，陈旧锁可抢占（总体设计稿 §7）。
@@ -55,6 +72,13 @@ export const PROJECT_LOCK = {
 /** `aspect` 与显示宽高的一致性容差（不变式 I-07） */
 export const ASPECT_EPSILON = 1e-3
 
+/**
+ * 朝向判定的宽高比门限（总体设计稿 §4.2.1，按**显示**宽高比，派生图已摆正）：
+ * 小于 `portrait` 记竖图，大于 `landscape` 记横图，其间是方图。
+ * 排版、模板 `accept` 校验与界面提示共用这一处，不允许各处自定阈值。
+ */
+export const ORIENTATION_BOUNDS = { portrait: 0.95, landscape: 1.05 } as const
+
 /** 项目名长度上限（FR-PROJ-01） */
 export const PROJECT_NAME_MAX_LENGTH = 60
 
@@ -67,13 +91,39 @@ export const DESCRIPTION_WARN_CHARS = 1800
 /**
  * 排版度量（总体设计稿 §4.2 按字计、§4.4 容量公式）的唯一数值来源。
  * `cjkWeight` / `latinWeight`：一个"字"的折算权重，用于文字分档与容量比较；
- * `packingFactor`：容量公式的松紧系数，给断行、标点挤压和行首行尾禁则留出余量。
+ * `packingFactor`：容量公式的松紧系数，给断行、标点挤压和行首行尾禁则留出余量；
+ * `capacityCheckFactor`：模板自检上限，声明的 `capacity` 超过公式值乘它就拒绝加载模板。
  */
 export const TEXT_METRICS = {
   cjkWeight: 1,
   latinWeight: 0.55,
-  packingFactor: 0.92
+  packingFactor: 0.92,
+  capacityCheckFactor: 0.95
 } as const
+
+/**
+ * 文字溢出降级链的实现数值（总体设计稿 §4.3）。
+ * `shrinkStepMm`：逐级缩字号的步长；`minSizeMm`：模板未声明下限时的正文最小字号。
+ * 策略与用户可见行为由 `FR-LAYOUT-06` 承载，这里只有实现口径。
+ */
+export const TEXT_OVERFLOW = { shrinkStepMm: 0.5, minSizeMm: 3.0 } as const
+
+/**
+ * 版面字体白名单（AGENTS.md §3.9、总体设计稿 §4.5）：**内置**且**可嵌入可再分发**的家族名。
+ * 家族名刻意与源字体不同名：子集化是对源字体的修改，OFL 的保留字体名不得沿用到修改版；
+ * 且不同名可确保本机装了同款字体时也不会被系统字体静默替换，缺字只能显式回落。
+ * 新增家族必须同时补上随包资产与许可证，模板 schema 直接以本表为枚举。
+ */
+export const LAYOUT_FONT_FAMILIES = ['PZ Serif'] as const
+export type LayoutFontFamily = (typeof LAYOUT_FONT_FAMILIES)[number]
+
+/**
+ * 应用自带资源的目录（相对应用根）与其中的子目录名（AGENTS.md §8.4：模板与字体禁止散落到 `src/`）。
+ * 渲染进程取用写法固定为 `pzfile://app/<APP_RESOURCES_DIR>/<子目录>/<文件>`，
+ * 主进程侧的绝对路径由 `src/main/appResources` 拼接，两处都从这里派生（SSOT）。
+ */
+export const APP_RESOURCES_DIR = 'resources'
+export const APP_ASSET_DIRS = { templates: 'templates', fonts: 'fonts' } as const
 
 /** 空槽位的默认裁切视点，版面居中（D-10） */
 export const DEFAULT_FOCUS = 0.5
@@ -171,6 +221,12 @@ export const PRINT_WINDOW = { width: 1000, height: 700 } as const
 
 /** 版面几何一律以 mm 为单位（总体设计稿 §3） */
 export const PAGE_A4 = { widthMm: 210, heightMm: 297 } as const
+
+/**
+ * 编辑器里版面预览的缩放比例（`transform: scale`，见 §4.1）：
+ * 只影响预览面板的观感，不参与任何版面几何。
+ */
+export const EDITOR_PREVIEW = { zoom: 0.42 } as const
 
 export const PAGE_SIZE_KEYS = ['A4-portrait', 'A4-landscape'] as const
 export type PageSizeKey = (typeof PAGE_SIZE_KEYS)[number]

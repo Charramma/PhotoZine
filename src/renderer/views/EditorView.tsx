@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState } from 'react'
-import { PAGE_A4, PZFILE_ROOT_APP } from '@shared/domain/constants'
+import { useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { EDITOR_PREVIEW, PAGE_A4, PZFILE_ROOT_APP } from '@shared/domain/constants'
 import type { AppInfo } from '@shared/ipc/contract'
 import { MagazinePage, MagazineSlot } from '@shared/magazine'
+import { getAppInfo } from '../api/app'
+import { closePrintWindow, onPrintWindowReady, openPrintWindow } from '../api/print'
 import { DescriptionEditor } from '../components/DescriptionEditor'
 import { PhotoImportPanel } from '../components/PhotoImportPanel'
 import { PhotoList } from '../components/PhotoList'
 import { ProjectPanel } from '../components/ProjectPanel'
+import { useProjectSession } from '../store/projectSession'
 import styles from './EditorView.module.css'
 
 type ProbeExpect = 'load' | 'block'
@@ -47,14 +50,13 @@ export function EditorView() {
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [ipcError, setIpcError] = useState<string | null>(null)
   const [probeStates, setProbeStates] = useState<Record<string, ProbeState>>({})
-  const [pages, setPages] = useState(2)
   const [printWindowId, setPrintWindowId] = useState<number | null>(null)
   const [events, setEvents] = useState<string[]>([])
+  const document = useProjectSession((state) => state.session?.document)
 
   useEffect(() => {
     let active = true
-    void window.pz
-      .invoke('app:get-info')
+    void getAppInfo()
       .then((result) => {
         if (active) setInfo(result)
       })
@@ -62,7 +64,7 @@ export function EditorView() {
         if (active) setIpcError(error instanceof Error ? error.message : String(error))
       })
 
-    const unsubscribe = window.pz.onEvent('print-window:ready', (payload) => {
+    const unsubscribe = onPrintWindowReady((payload) => {
       const at = new Date(payload.at).toLocaleTimeString('zh-CN', { hour12: false })
       setEvents((previous) => [...previous, `${at}  打印窗口 ${payload.windowId} 渲染 ${payload.pages} 页`].slice(-8))
     })
@@ -77,12 +79,15 @@ export function EditorView() {
     setProbeStates((previous) => ({ ...previous, [key]: state }))
   }, [])
 
-  const openPrintWindow = useCallback((): void => {
-    void window.pz.invoke('print-window:open', { pages }).then((result) => setPrintWindowId(result.windowId))
-  }, [pages])
+  const printDocument = useCallback((): void => {
+    if (document === undefined) return
+    // 预览档与打印档的补齐分别属 T10 与 T11（派生缺失不自动重建，见 §10.1 挂账 T4-CACHE），
+    // 开发面板先取唯一已经存在的缩略图档：断言的是版面通路，不是图的锐度
+    void openPrintWindow({ document, tier: 'thumb' }).then((opened) => setPrintWindowId(opened.windowId))
+  }, [document])
 
-  const closePrintWindow = useCallback((): void => {
-    void window.pz.invoke('print-window:close').then(() => setPrintWindowId(null))
+  const dismissPrintWindow = useCallback((): void => {
+    void closePrintWindow().then(() => setPrintWindowId(null))
   }, [])
 
   return (
@@ -163,24 +168,24 @@ export function EditorView() {
         <section className={styles.panel}>
           <h2 className={styles.panelTitle}>打印窗口</h2>
           <div className={styles.row}>
-            <label className={styles.field}>
-              页数
-              <input
-                className={styles.pagesInput}
-                type="number"
-                min={1}
-                max={24}
-                value={pages}
-                onChange={(event) => setPages(Math.min(24, Math.max(1, Number(event.target.value) || 1)))}
-              />
-            </label>
-            <button type="button" onClick={openPrintWindow} disabled={printWindowId !== null} data-smoke="open-print">
-              打开
+            <button
+              type="button"
+              onClick={printDocument}
+              disabled={printWindowId !== null || document === undefined}
+              data-smoke="open-print"
+            >
+              渲染当前文档
             </button>
-            <button type="button" onClick={closePrintWindow} disabled={printWindowId === null}>
+            <button type="button" onClick={dismissPrintWindow} disabled={printWindowId === null}>
               关闭
             </button>
-            <span className={styles.muted}>{printWindowId === null ? '未打开' : `窗口 ${printWindowId}`}</span>
+            <span className={styles.muted} data-smoke="print-state">
+              {document === undefined
+                ? '未打开项目'
+                : printWindowId === null
+                  ? `未打开 · 文档 ${document.pages.length} 页`
+                  : `窗口 ${printWindowId}`}
+            </span>
           </div>
           <ul className={styles.events} data-smoke="events">
             {events.length === 0 ? <li className={styles.muted}>尚无事件</li> : events.map((line) => <li key={line}>{line}</li>)}
@@ -190,13 +195,24 @@ export function EditorView() {
         <section className={styles.panel}>
           <h2 className={styles.panelTitle}>版面预览</h2>
           <div className={styles.pageZoom}>
-            <MagazinePage
-              widthMm={PAGE_A4.widthMm}
-              heightMm={PAGE_A4.heightMm}
-              editorOverlay={<span className={styles.overlayTag}>编辑叠加层 · 打印时隐藏</span>}
+            <div
+              className={styles.pageScale}
+              style={
+                {
+                  '--pz-page-w': `${PAGE_A4.widthMm}mm`,
+                  '--pz-page-h': `${PAGE_A4.heightMm}mm`,
+                  '--pz-preview-zoom': EDITOR_PREVIEW.zoom
+                } as CSSProperties
+              }
             >
-              <MagazineSlot rect={{ x: 20, y: 24, w: 170, h: 120 }} photoUrl={`${PROBE_BASE}/pzfile-probe.svg`} alt="探针图" />
-            </MagazinePage>
+              <MagazinePage
+                widthMm={PAGE_A4.widthMm}
+                heightMm={PAGE_A4.heightMm}
+                editorOverlay={<span className={styles.overlayTag}>编辑叠加层 · 打印时隐藏</span>}
+              >
+                <MagazineSlot rect={{ x: 20, y: 24, w: 170, h: 120 }} photoUrl={`${PROBE_BASE}/pzfile-probe.svg`} alt="探针图" />
+              </MagazinePage>
+            </div>
           </div>
         </section>
       </div>

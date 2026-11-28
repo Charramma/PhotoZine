@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent,
 import { DESCRIPTION_MAX_CHARS, DESCRIPTION_WARN_CHARS } from '@shared/domain/constants'
 import { setDescriptionInDocument, sameRichText } from '@shared/domain/project/description'
 import { countCharacters, type RichText } from '@shared/domain/project/schema'
-import { parseRichText, renderRichText } from '../richTextDom'
+import { parseRichText, renderRichText } from '@shared/magazine/richTextDom'
 import { applyDocumentCommand } from '../store/documentCommands'
 import { useEditorUi } from '../store/editorUi'
 import { useProjectSession } from '../store/projectSession'

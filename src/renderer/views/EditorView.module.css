@@ -124,17 +124,6 @@
   flex-wrap: wrap;
 }
 
-.field {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-}
-
-.pagesInput {
-  width: 64px;
-}
-
 .events {
   list-style: none;
   margin: 12px 0 0;
@@ -147,8 +136,23 @@
   gap: 3px;
 }
 
+/*
+ * 预览缩放用 `transform: scale` 而不是 CSS `zoom`：`zoom` 会改写 getComputedStyle 返回的像素值，
+ * 版面几何断言与像素对比就拿不到 mm 的真实换算（总体设计稿 §4.1）。
+ * 缩放不占布局，所以外层按缩放后的尺寸占位；页宽高由组件写进来的 CSS 变量给，
+ * 样式表里不重复第二份纸张数值。
+ */
+.pageScale {
+  width: calc(var(--pz-page-w) * var(--pz-preview-zoom));
+  height: calc(var(--pz-page-h) * var(--pz-preview-zoom));
+}
+
+.pageScale > div {
+  transform: scale(var(--pz-preview-zoom));
+  transform-origin: top left;
+}
+
 .pageZoom {
-  zoom: 0.42;
   overflow: auto;
   border: 1px solid var(--pz-ui-border);
   border-radius: var(--pz-ui-radius);

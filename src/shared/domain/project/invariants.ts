@@ -15,7 +15,11 @@ export interface PatternSpec {
   allowRepeat: boolean
 }
 
-/** 模板注册表在 T6 落地，校验器通过它取版式声明，不依赖模板文件本身 */
+/**
+ * 版式声明按文档所用的模板分别取（D-08）：同一个 `patternId` 在不同模板里是两个不同的版式。
+ * 由 `projectStore` 在读到 `layout.templateId` 后用它构造 `PatternLookup`。
+ */
+export type PatternLookupForTemplate = (templateId: string) => PatternLookup
 export type PatternLookup = (patternId: string) => PatternSpec | undefined
 
 /** 一条判定结果：路径 + 人话说明（跨进程也用它，见 `ipc/contract.ts`） */

@@ -45,17 +45,26 @@ export interface TextFrame {
   heightMm: number
   sizeMm: number
   lineHeight: number
+  /** 字距（mm）：参与**横向**推进，不计入行高（§4.4） */
+  letterSpacingMm?: number
 }
 
 /**
  * 文字块约可容纳的字数（§4.4）：一行几个字 × 几行 × 松紧系数，向下取整。
+ * 一个"字"的推进宽度 = 字号 + 字距（CJK 字宽按 1em 计，字距是在其上加的额外间距）。
  * 这是给模板设计者自检与编辑器提示用的**估计值**，实际断行由 Chromium 完成，渲染器不读它。
  * 尺寸不合法（非正、非有限）时返回 0，即"这块地方放不下字"。
  */
 export function estimateCapacity(frame: TextFrame): number {
-  const { widthMm, heightMm, sizeMm, lineHeight } = frame
-  if (![widthMm, heightMm, sizeMm, lineHeight].every((value) => Number.isFinite(value) && value > 0)) return 0
-  const columns = Math.floor(widthMm / sizeMm)
+  const { widthMm, heightMm, sizeMm, lineHeight, letterSpacingMm = 0 } = frame
+  const advanceMm = sizeMm + letterSpacingMm
+  if (
+    ![widthMm, heightMm, lineHeight, advanceMm].every((value) => Number.isFinite(value) && value > 0) ||
+    sizeMm <= 0
+  ) {
+    return 0
+  }
+  const columns = Math.floor(widthMm / advanceMm)
   const rows = Math.floor(heightMm / (sizeMm * lineHeight))
   if (columns < 1 || rows < 1) return 0
   return Math.floor(columns * rows * TEXT_METRICS.packingFactor)
