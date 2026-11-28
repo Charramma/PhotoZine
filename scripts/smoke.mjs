@@ -1072,6 +1072,20 @@ async function runPreviewChecks(editorSession) {
       `${emptyLaidOut.pages.length} 页 · ${emptyLayoutNotice}`
     )
 
+    // T5-CAPACITY：描述面板按照片所在页给出"本页约可容纳 N 字"（封面页没有描述块，逐张找到有容量的那张）
+    const rowCount = await editorSession.evaluate(`document.querySelectorAll('[data-photo-index]').length`)
+    let capacityHint = ''
+    for (let index = 0; index < rowCount && !capacityHint.includes('本页约可容纳'); index += 1) {
+      await editorSession.evaluate(
+        `document.querySelector('[data-photo-index="${index}"]').querySelector('[data-smoke="photo-pick"]').click()`
+      )
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      capacityHint = await editorSession.evaluate(
+        `document.querySelector('[data-smoke="desc-capacity"]')?.textContent ?? ''`
+      )
+    }
+    record('描述面板按所在页给出容量提示（T5-CAPACITY）', capacityHint.includes('本页约可容纳'), capacityHint)
+
     // 版式夹具给出确定的页序列（六个版式各一页），预览断言不依赖自动排版的具体打分
     await callInEditor(editorSession, 'project:close', { root: projectRoot })
     const disk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))

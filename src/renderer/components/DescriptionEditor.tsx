@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type MouseEvent } from 'react'
 import { DESCRIPTION_MAX_CHARS, DESCRIPTION_WARN_CHARS } from '@shared/domain/constants'
+import { descriptionCapacityFor, typesetChars } from '@shared/domain/project/capacity'
 import { setDescriptionInDocument, sameRichText } from '@shared/domain/project/description'
 import { countCharacters, type RichText } from '@shared/domain/project/schema'
 import { parseRichText, renderRichText } from '@shared/magazine/richTextDom'
+import { useTemplate } from '../hooks/useTemplate'
 import { applyDocumentCommand } from '../store/documentCommands'
 import { useEditorUi } from '../store/editorUi'
 import { useProjectSession } from '../store/projectSession'
@@ -55,6 +57,7 @@ function countHint(chars: number): { text: string; className: string | undefined
 export function DescriptionEditor() {
   const session = useProjectSession((state) => state.session)
   const selectedPhotoId = useEditorUi((state) => state.selectedPhotoId)
+  const { template } = useTemplate(session?.document.layout.templateId)
 
   const target = useMemo(() => {
     const photos = session?.document.photos
@@ -63,6 +66,12 @@ export function DescriptionEditor() {
     const photo = photos.at(index)
     return photo === undefined ? null : { index, photo }
   }, [session, selectedPhotoId])
+
+  /** 这张照片的描述在本册里最紧的版面容量（T5-CAPACITY）；未排版时为 null，不显示提示 */
+  const capacity = useMemo(() => {
+    if (session === null || template === null || target === null) return null
+    return descriptionCapacityFor(session.document, template.patterns, target.photo.id)
+  }, [session, template, target])
 
   if (session === null) return <p className={styles.hint}>先打开项目文件夹</p>
   if (target === null) return <p className={styles.hint}>先在左边挑一张照片，再写它的描述</p>
@@ -74,6 +83,7 @@ export function DescriptionEditor() {
         key={target.photo.id}
         photoId={target.photo.id}
         description={target.photo.description}
+        capacity={capacity}
         writable={session.readOnlyReason === null}
       />
     </div>
@@ -83,17 +93,21 @@ export function DescriptionEditor() {
 interface FieldProps {
   photoId: string
   description: RichText
+  /** 本页文字块容量；null 表示照片还没进入版面 */
+  capacity: number | null
   writable: boolean
 }
 
 /** 一张照片的编辑现场：换照片时整个重建（`key` 在主组件上），光标与脏状态不跨照片残留 */
-function Field({ photoId, description, writable }: FieldProps) {
+function Field({ photoId, description, capacity, writable }: FieldProps) {
   const editableRef = useRef<HTMLDivElement>(null)
   const seededRef = useRef(false)
   const composingRef = useRef(false)
   /** 编辑现场的字数：闸门与字数行都读它。用 ref 是因为输入事件要读"此刻"的值，不等 React 重渲染 */
   const charsRef = useRef(countCharacters(description))
   const [chars, setChars] = useState(charsRef.current)
+  /** 排版口径的字数（与容量同一单位，§4.2/§4.4）：只用于容量提示，不参与落盘上限 */
+  const [typeset, setTypeset] = useState(() => typesetChars(description))
   const [notice, setNotice] = useState<string | null>(null)
 
   /** 编辑现场 → 契约 → 命令入口；越界的内容绝不进 store（落盘契约同样按这个上限校验） */
@@ -104,6 +118,7 @@ function Field({ photoId, description, writable }: FieldProps) {
     const typed = countCharacters(next)
     charsRef.current = typed
     setChars(typed)
+    setTypeset(typesetChars(next))
     if (typed > DESCRIPTION_MAX_CHARS) {
       setNotice(`描述已有 ${typed} 字，超过 ${DESCRIPTION_MAX_CHARS} 字上限，多出的部分不会保存，请删减后再继续`)
       return
@@ -128,6 +143,7 @@ function Field({ photoId, description, writable }: FieldProps) {
     renderRichText(element, description)
     charsRef.current = countCharacters(description)
     setChars(charsRef.current)
+    setTypeset(typesetChars(description))
   }, [description])
 
   /**
@@ -184,6 +200,14 @@ function Field({ photoId, description, writable }: FieldProps) {
   }
 
   const hint = countHint(chars)
+  const capacityClass =
+    capacity === null
+      ? styles.count
+      : capacity === 0 || typeset > capacity
+        ? styles.over
+        : typeset > capacity * 0.9
+          ? styles.warn
+          : styles.count
 
   return (
     <>
@@ -226,6 +250,15 @@ function Field({ photoId, description, writable }: FieldProps) {
       <p className={hint.className} data-smoke="desc-count">
         {hint.text}
       </p>
+      {capacity !== null && (
+        <p className={capacityClass} data-smoke="desc-capacity">
+          {capacity === 0
+            ? '本页的文字块放不下描述，导出时会被截断'
+            : typeset > capacity
+              ? `本页约可容纳 ${capacity} 字，当前约 ${Math.round(typeset)} 字，超出部分会缩字或截断`
+              : `本页约可容纳 ${capacity} 字（当前约 ${Math.round(typeset)} 字）`}
+        </p>
+      )}
       {notice !== null && (
         <p className={styles.notice} data-smoke="desc-notice">
           {notice}

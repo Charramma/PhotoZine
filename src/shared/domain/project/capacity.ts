@@ -1,5 +1,6 @@
 import { TEXT_METRICS } from '../constants'
-import type { RichText, TextBlock, TextRun } from './schema'
+import type { Pattern } from '../template/schema'
+import type { ProjectDocument, RichText, TextBlock, TextRun } from './schema'
 
 /**
  * 排版度量（总体设计稿 §4.2、§4.4）：把"这段文字有多长"和"这块地方能放多少字"
@@ -71,6 +72,33 @@ export function estimateCapacity(frame: TextFrame): number {
   const rows = Math.floor(heightMm / (sizeMm * lineHeight))
   if (columns < 1 || rows < 1) return 0
   return Math.floor(columns * rows * TEXT_METRICS.packingFactor)
+}
+
+/**
+ * 一张照片的描述在本册里最紧的那块版面能放多少字（FR-DESC-01 的"提前提示"、T5-CAPACITY）。
+ * 容量只认模板 `TextSpec.capacity`（已按 §4.4 公式静态校验），不在编辑器里另算一份。
+ * 定位方式是"照片在页里的槽位 → 绑定该槽位的描述文字块"，不读 `page.texts`：
+ * 描述为空时排版不会产出文字块，但版面仍然是给这段描述留的，容量提示必须照常给出。
+ * 同一照片出现在多页时取最小值 —— 用户写的是同一段文字，要按最窄的出口提示。
+ * 照片还没进入任何页（未自动排版）时返回 `null`，界面不显示容量提示。
+ */
+export function descriptionCapacityFor(
+  document: ProjectDocument,
+  patterns: readonly Pattern[],
+  photoId: string
+): number | null {
+  let tightest: number | null = null
+  for (const page of document.pages) {
+    const slotIndex = page.slots.findIndex((slot) => slot.photoId === photoId)
+    if (slotIndex < 0) continue
+    const pattern = patterns.find((candidate) => candidate.id === page.patternId)
+    if (pattern === undefined) continue
+    for (const spec of pattern.texts) {
+      if (spec.binding.kind !== 'photo-description' || spec.binding.slotIndex !== slotIndex) continue
+      tightest = tightest === null ? spec.capacity : Math.min(tightest, spec.capacity)
+    }
+  }
+  return tightest
 }
 
 /**

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { TEXT_METRICS } from '@shared/domain/constants'
-import { estimateCapacity, truncateRichText, typesetChars } from './capacity'
+import type { Pattern } from '@shared/domain/template/schema'
+import { PAGE_IDS, PHOTO_IDS, makeDocument } from './__fixtures__/document'
+import { descriptionCapacityFor, estimateCapacity, truncateRichText, typesetChars } from './capacity'
 import { richTextSchema, type RichText } from './schema'
 
 /** 排版度量（总体设计稿 §4.2 按字计、§4.4 容量公式）：只测这两条口径，不测实现细节 */
@@ -144,5 +146,66 @@ describe('truncateRichText', () => {
     for (const maxChars of [1, 2, 3, 4, 5]) {
       expect(() => richTextSchema.parse(truncateRichText(text, maxChars))).not.toThrow()
     }
+  })
+})
+
+describe('descriptionCapacityFor', () => {
+  const pattern = (id: string, capacity: number): Pattern => ({
+    id,
+    name: '散文',
+    role: 'content',
+    pageSize: 'A4-portrait',
+    slotCount: 1,
+    slots: [
+      {
+        rect: { x: 0, y: 0, w: 100, h: 100 },
+        accept: { orientations: ['landscape'] },
+        fit: 'cover',
+        allowEmpty: false
+      }
+    ],
+    texts: [
+      {
+        key: 'desc',
+        rect: { x: 0, y: 0, w: 80, h: 60 },
+        styleRef: 'body',
+        capacity,
+        binding: { kind: 'photo-description', slotIndex: 0 }
+      }
+    ],
+    allowRepeat: false,
+    overflow: { steps: ['shrink'], minSizeMm: 8 }
+  })
+
+  const pageWith = (patternId: string, pageId: string, photoId: string) => ({
+    id: pageId,
+    patternId,
+    locked: false,
+    slots: [{ photoId, focus: { x: 0.5, y: 0.5 } }],
+    texts: [{ kind: 'photo-description' as const, key: 'desc', photoId }]
+  })
+
+  it('取照片所在页绑定的文字块容量', () => {
+    const document = makeDocument({ pages: [pageWith('essay', PAGE_IDS[0], PHOTO_IDS[0])] })
+    expect(descriptionCapacityFor(document, [pattern('essay', 120)], PHOTO_IDS[0])).toBe(120)
+  })
+
+  it('描述为空、页里没有文字块时，仍按槽位给出容量提示', () => {
+    const page = { ...pageWith('essay', PAGE_IDS[0], PHOTO_IDS[0]), texts: [] }
+    expect(descriptionCapacityFor(makeDocument({ pages: [page] }), [pattern('essay', 120)], PHOTO_IDS[0])).toBe(120)
+  })
+
+  it('同一照片出现在多页时取最紧的容量', () => {
+    const document = makeDocument({
+      pages: [
+        pageWith('essay', PAGE_IDS[0], PHOTO_IDS[0]),
+        pageWith('feature', PAGE_IDS[1], PHOTO_IDS[0])
+      ]
+    })
+    expect(descriptionCapacityFor(document, [pattern('essay', 120), pattern('feature', 60)], PHOTO_IDS[0])).toBe(60)
+  })
+
+  it('照片未进入任何页时返回 null，不臆造容量', () => {
+    expect(descriptionCapacityFor(makeDocument(), [pattern('essay', 120)], PHOTO_IDS[0])).toBeNull()
   })
 })
