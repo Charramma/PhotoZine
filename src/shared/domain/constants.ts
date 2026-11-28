@@ -167,6 +167,12 @@ export const IMAGE_FORMAT_ADMISSION = {
 export const THUMBNAIL = { longEdgePx: 400, quality: 78 } as const
 
 /**
+ * 预览档（总体设计稿 §5）：版面预览专用，长边 1600px。
+ * 打开项目后按需补齐（`preview:ensure`），缺失不阻塞主流程（AGENTS.md §5.5）。
+ */
+export const PREVIEW_DERIVED = { longEdgePx: 1600, quality: 82 } as const
+
+/**
  * HEIC 解码产物（总体设计稿 §5）：摆正后的位图，是 HEIC 后续所有档位的图片来源，
  * 质量取高值以免与打印档形成两次明显损失。
  */
@@ -222,11 +228,21 @@ export const PRINT_WINDOW = { width: 1000, height: 700 } as const
 /** 版面几何一律以 mm 为单位（总体设计稿 §3） */
 export const PAGE_A4 = { widthMm: 210, heightMm: 297 } as const
 
+/** CSS 像素与毫米的唯一换算（96dpi）：预览求"适应窗口"的缩放比时用，不散落 25.4 */
+export const CSS_PX_PER_MM = 96 / 25.4
+
 /**
- * 编辑器里版面预览的缩放比例（`transform: scale`，见 §4.1）：
+ * 编辑器里版面预览的缩放（`transform: scale`，见 §4.1）：
  * 只影响预览面板的观感，不参与任何版面几何。
+ * `fitPaddingPx` 是"适应窗口"时页面四周留的像素边距，仅用于求缩放比。
  */
-export const EDITOR_PREVIEW = { zoom: 0.42 } as const
+export const EDITOR_PREVIEW = {
+  zoom: 0.42,
+  minZoom: 0.2,
+  maxZoom: 1.5,
+  zoomStep: 0.1,
+  fitPaddingPx: 32
+} as const
 
 export const PAGE_SIZE_KEYS = ['A4-portrait', 'A4-landscape'] as const
 export type PageSizeKey = (typeof PAGE_SIZE_KEYS)[number]

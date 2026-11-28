@@ -1,6 +1,6 @@
 .shell {
   display: grid;
-  grid-template-columns: var(--pz-rail-width) minmax(0, 1fr);
+  grid-template-columns: var(--pz-rail-width) minmax(0, 1fr) var(--pz-aside-width);
   gap: var(--pz-ui-gap);
   padding: var(--pz-ui-gap);
   height: 100%;
@@ -15,11 +15,17 @@
   min-height: 0;
 }
 
-.panels {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+/* 中栏：页面预览是视觉重心，占满剩余宽度与整个高度 */
+.preview {
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 右栏：描述编辑与开发检查 */
+.side {
+  display: flex;
+  flex-direction: column;
   gap: var(--pz-ui-gap);
-  align-content: start;
   min-height: 0;
   overflow: auto;
 }
@@ -29,6 +35,30 @@
   border-radius: var(--pz-ui-radius);
   background: var(--pz-ui-surface);
   padding: 14px 16px;
+}
+
+.dev {
+  border: 1px solid var(--pz-ui-border);
+  border-radius: var(--pz-ui-radius);
+  background: var(--pz-ui-surface);
+  padding: 12px 16px;
+}
+
+.dev > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.dev > .panel {
+  border: none;
+  padding: 10px 0 0;
+}
+
+.dev > .panel + .panel {
+  border-top: 1px solid var(--pz-ui-border);
+  margin-top: 8px;
 }
 
 .panelTitle {
@@ -134,40 +164,4 @@
   color: var(--pz-ui-muted);
   display: grid;
   gap: 3px;
-}
-
-/*
- * 预览缩放用 `transform: scale` 而不是 CSS `zoom`：`zoom` 会改写 getComputedStyle 返回的像素值，
- * 版面几何断言与像素对比就拿不到 mm 的真实换算（总体设计稿 §4.1）。
- * 缩放不占布局，所以外层按缩放后的尺寸占位；页宽高由组件写进来的 CSS 变量给，
- * 样式表里不重复第二份纸张数值。
- */
-.pageScale {
-  width: calc(var(--pz-page-w) * var(--pz-preview-zoom));
-  height: calc(var(--pz-page-h) * var(--pz-preview-zoom));
-}
-
-.pageScale > div {
-  transform: scale(var(--pz-preview-zoom));
-  transform-origin: top left;
-}
-
-.pageZoom {
-  overflow: auto;
-  border: 1px solid var(--pz-ui-border);
-  border-radius: var(--pz-ui-radius);
-  background: #dedcd8;
-  padding: 12px;
-}
-
-.overlayTag {
-  position: absolute;
-  top: 4mm;
-  left: 6mm;
-  padding: 2mm 3mm;
-  border-radius: 2mm;
-  background: rgba(20, 20, 20, 0.72);
-  color: #ffffff;
-  font-family: var(--pz-ui-font);
-  font-size: 4mm;
 }

@@ -12,6 +12,7 @@ import {
   type PrintSnapshot
 } from '@shared/ipc/contract'
 import { cancelPhotoImport, runPhotoImport } from './image/importJobs'
+import { cancelPreviewEnsure, runPreviewEnsure } from './image/previewJobs'
 import { closeProject, openProject, saveProject } from './fs/projectStore'
 import { grantPzfileRoot, revokePzfileRoot } from './fs/pzfile'
 import { getTemplate, patternLookupForTemplate } from './templates/registry'
@@ -144,4 +145,10 @@ export function registerIpcHandlers(): void {
   )
 
   handle('photo:import-cancel', ({ requestId }) => ({ cancelled: cancelPhotoImport(requestId) }))
+
+  handle('preview:ensure', (input, context) =>
+    runPreviewEnsure(input, (progress) => context.emit('preview:progress', { requestId: input.requestId, ...progress }))
+  )
+
+  handle('preview:cancel', ({ requestId }) => ({ cancelled: cancelPreviewEnsure(requestId) }))
 }

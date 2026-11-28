@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OpenOutcome } from '@shared/ipc/contract'
 import { makeDocument, makePhotoList } from '@shared/domain/project/__fixtures__/document'
 import type { ProjectDocument } from '@shared/domain/project/schema'
-import { applyDocumentCommand } from './documentCommands'
+import { templateSchema } from '@shared/domain/template/schema'
+import editorialWhiteJson from '../../../resources/templates/editorial-white.json'
+import { applyDocumentCommand, runAutoLayout, runSwitchPagePattern } from './documentCommands'
 import { useProjectSession } from './projectSession'
 
 /**
@@ -59,5 +61,75 @@ describe('applyDocumentCommand', () => {
   it('没有会话时静默返回，不抛错打断界面', () => {
     useProjectSession.getState().closeSession()
     expect(applyDocumentCommand(() => makeDocument())).toBe(false)
+  })
+})
+
+/** 模板直接用仓库里真实发布的那份：界面命令与产品配置一起进版本库（§4.2 的用例口径） */
+const template = templateSchema.parse(editorialWhiteJson)
+
+describe('runAutoLayout', () => {
+  it('把排版结果经唯一写入口落进文档，报告页数与实际页数一致', () => {
+    open(makeDocument())
+
+    const outcome = runAutoLayout(template)
+
+    expect(outcome.kind).toBe('applied')
+    if (outcome.kind === 'applied') {
+      expect(session()?.document.pages.length).toBe(outcome.report.pages.length)
+      expect(outcome.report.pages.length).toBeGreaterThan(0)
+    }
+    expect(requestSave).toHaveBeenCalledTimes(1)
+  })
+
+  it('结构没有变化时返回 unchanged，不写盘', () => {
+    open(makeDocument())
+    runAutoLayout(template)
+    requestSave.mockReset()
+
+    expect(runAutoLayout(template)).toEqual({ kind: 'unchanged' })
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+
+  it('只读会话拒绝排版，不写盘', () => {
+    open(makeDocument(), '该项目已在别处打开')
+
+    expect(runAutoLayout(template).kind).toBe('refused')
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+})
+
+describe('runSwitchPagePattern', () => {
+  it('把正文页换成同尺寸的另一版式，改动即锁定并写盘', () => {
+    open(makeDocument())
+    runAutoLayout(template)
+    requestSave.mockReset()
+    const contentPage = session()?.document.pages[1]
+    if (contentPage === undefined) throw new Error('自动排版没有产出正文页')
+    const target = contentPage.patternId === 'essay' ? 'hero-side' : 'essay'
+
+    const result = runSwitchPagePattern(contentPage.id, target, template)
+
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.document.pages.some((page) => page.patternId === target && page.locked)).toBe(true)
+    expect(requestSave).toHaveBeenCalledTimes(1)
+  })
+
+  it('页已经不存在时交回可读原因', () => {
+    open(makeDocument())
+
+    const result = runSwitchPagePattern('ffffffff-ffff-4fff-8fff-ffffffffffff', 'essay', template)
+
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.reason).toContain('不存在')
+  })
+
+  it('只读会话返回拒绝原因，不写盘', () => {
+    open(makeDocument(), '该项目已在别处打开')
+
+    const result = runSwitchPagePattern('ffffffff-ffff-4fff-8fff-ffffffffffff', 'essay', template)
+
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.reason).toContain('只读')
+    expect(requestSave).not.toHaveBeenCalled()
   })
 })

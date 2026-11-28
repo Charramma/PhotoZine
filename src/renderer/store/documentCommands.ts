@@ -1,4 +1,7 @@
+import { autoLayoutDocument, computeLayout, type LayoutReport } from '@shared/domain/layout/computeLayout'
+import { switchPagePattern, type SwitchPageResult } from '@shared/domain/layout/switchPage'
 import type { ProjectDocument } from '@shared/domain/project/schema'
+import type { Template } from '@shared/domain/template/schema'
 import { requestSave } from './saveCoordinator'
 import { useProjectSession } from './projectSession'
 
@@ -18,4 +21,43 @@ export function applyDocumentCommand(run: (document: ProjectDocument) => Project
   store.replaceDocument(next)
   requestSave()
   return true
+}
+
+/** 自动排版的结果：界面据此说清"排了多少页"或"为什么排不了"（AGENTS.md §3.10） */
+export type AutoLayoutOutcome =
+  | { kind: 'applied'; report: LayoutReport }
+  /** 结构没有变化：不标脏也不写盘（D-20） */
+  | { kind: 'unchanged' }
+  | { kind: 'refused'; reason: string }
+
+/**
+ * 自动排版命令（T7-UI）：唯一写入口仍是 `applyDocumentCommand`，
+ * `newPageId` 用 `crypto.randomUUID` 在这里统一给，页面标识不来自界面。
+ */
+export function runAutoLayout(template: Template): AutoLayoutOutcome {
+  let outcome: AutoLayoutOutcome = { kind: 'refused', reason: '项目未打开或处于只读状态，无法排版' }
+  applyDocumentCommand((document) => {
+    const result = autoLayoutDocument(document, template, () => crypto.randomUUID())
+    if (result !== null) {
+      outcome = { kind: 'applied', report: result.report }
+      return result.document
+    }
+    const { report } = computeLayout(document, template)
+    outcome = report.blocker === null ? { kind: 'unchanged' } : { kind: 'refused', reason: report.blocker }
+    return null
+  })
+  return outcome
+}
+
+/**
+ * 单页换版式命令（T9-UI）：领域函数负责"保留优先、只向后补图、改动即锁定"（§4.6），
+ * 这里只把它接到唯一写入口上，并把失败原因原样交回界面。
+ */
+export function runSwitchPagePattern(pageId: string, patternId: string, template: Template): SwitchPageResult {
+  let outcome: SwitchPageResult = { ok: false, reason: '项目未打开或处于只读状态，无法换版式' }
+  applyDocumentCommand((document) => {
+    outcome = switchPagePattern(document, pageId, patternId, template, () => crypto.randomUUID())
+    return outcome.ok ? outcome.document : null
+  })
+  return outcome
 }

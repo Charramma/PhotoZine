@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import decodeHeic from 'heic-decode'
-import { HEIC_DERIVED, IMAGE_PIPELINE, THUMBNAIL } from '@shared/domain/constants'
+import { HEIC_DERIVED, IMAGE_PIPELINE, PREVIEW_DERIVED, THUMBNAIL } from '@shared/domain/constants'
 import { geometryFromDecoded, type PhotoGeometry } from './probe'
 import { sharp, type Sharp } from './sharpRuntime'
 
@@ -35,6 +35,18 @@ function writeJpeg(image: Sharp, target: string, quality: number): Promise<unkno
 /** 缩略图档：栅格图直接从 `photos/` 的原图出 */
 export async function writeThumbnail(source: string, target: string): Promise<void> {
   await writeJpeg(sharp(source).rotate().resize(THUMBNAIL_RESIZE), target, THUMBNAIL.quality)
+}
+
+const PREVIEW_RESIZE = {
+  width: PREVIEW_DERIVED.longEdgePx,
+  height: PREVIEW_DERIVED.longEdgePx,
+  fit: 'inside',
+  withoutEnlargement: true
+} as const
+
+/** 预览档：版面预览用，同样从原图出并摆正，档位规格只此一处（§5） */
+export async function writePreview(source: string, target: string): Promise<void> {
+  await writeJpeg(sharp(source).rotate().resize(PREVIEW_RESIZE), target, PREVIEW_DERIVED.quality)
 }
 
 export interface HeicDerived {

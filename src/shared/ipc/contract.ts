@@ -157,6 +157,30 @@ export const printSnapshotSchema = z.object({
 })
 export type PrintSnapshot = z.infer<typeof printSnapshotSchema>
 
+/** 交到界面的一条预览档结果：缺图逐张失败，不阻断整批（§5 缓存可丢弃） */
+export const previewFailureSchema = z.object({ photoId: z.uuid(), reason: z.string() })
+export type PreviewFailure = z.infer<typeof previewFailureSchema>
+
+/** 预览档补齐的输入：只给"哪几张、文件名是什么"，路径拼法留在主进程（AGENTS.md §5.3） */
+export const previewEnsureInputSchema = z.object({
+  requestId: z.uuid(),
+  root: z.string().min(1),
+  photos: z.array(z.object({ id: z.uuid(), fileName: z.string().min(1) }))
+})
+export type PreviewEnsureInput = z.infer<typeof previewEnsureInputSchema>
+
+export const previewEnsureResultSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('done'),
+    generated: z.number().int().min(0),
+    skipped: z.number().int().min(0),
+    failures: z.array(previewFailureSchema)
+  }),
+  z.object({ kind: z.literal('cancelled') }),
+  z.object({ kind: z.literal('refused'), reason: z.string() })
+])
+export type PreviewEnsureResult = z.infer<typeof previewEnsureResultSchema>
+
 /** 应用菜单里由界面负责执行的命令：菜单只发意图，具体流程仍归各面板自己 */
 export const menuCommandSchema = z.enum(['open-project', 'import-photos', 'close-project'])
 export type MenuCommand = z.infer<typeof menuCommandSchema>
@@ -214,6 +238,18 @@ export const invokeContract = {
     input: z.object({ root: z.string().min(1), document: projectDocumentSchema }),
     output: projectSaveOutcomeSchema
   },
+  /**
+   * 预览档按需补齐（总体设计稿 §5、FR-PREVIEW-01）：已有的跳过、缺的从原图生成。
+   * 目录与缓存管理归主进程，界面只说"这文书里有哪些照片"。
+   */
+  'preview:ensure': {
+    input: previewEnsureInputSchema,
+    output: previewEnsureResultSchema
+  },
+  'preview:cancel': {
+    input: z.object({ requestId: z.uuid() }),
+    output: z.object({ cancelled: z.boolean() })
+  },
   'photo:import': {
     input: photoImportInputSchema,
     output: photoImportResultSchema
@@ -247,6 +283,13 @@ export const eventContract = {
   }),
   /** 导入进度走事件流，界面侧禁止轮询（AGENTS.md §3.4） */
   'photo:import-progress': photoImportProgressSchema,
+  /** 预览档补齐的进度同样走事件流 */
+  'preview:progress': z.object({
+    requestId: z.uuid(),
+    total: z.number().int().min(0),
+    done: z.number().int().min(0),
+    currentFile: z.string()
+  }),
   'menu:command': z.object({ command: menuCommandSchema })
 } as const
 

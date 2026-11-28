@@ -1,0 +1,155 @@
+/*
+ * 预览面板（需求文档 FR-PREVIEW-01…04）：工具条与舞台都是编辑器 UI，
+ * 页面本身来自 `shared/magazine` 的唯一实现。缩放只改 `transform`，
+ * 页面几何仍以 mm 为准（总体设计稿 §4.1）。
+ */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  border: 1px solid var(--pz-ui-border);
+  border-radius: var(--pz-ui-radius);
+  background: var(--pz-ui-surface);
+  padding: 12px;
+  gap: 10px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.counter,
+.zoom {
+  font-family: var(--pz-ui-mono);
+  font-size: 12px;
+  color: var(--pz-ui-muted);
+  min-width: 72px;
+  text-align: center;
+}
+
+.jumpLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--pz-ui-muted);
+}
+
+.jump {
+  width: 64px;
+}
+
+.switch {
+  max-width: 180px;
+}
+
+.status {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--pz-ui-muted);
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.badge {
+  padding: 2px 10px;
+  font-size: 12px;
+  border-radius: 999px;
+  background: #fbf3d9;
+  border-color: #e7d596;
+  color: #5c4a10;
+}
+
+.notice {
+  margin: 0;
+  font-size: 13px;
+  color: var(--pz-ui-text);
+}
+
+.error {
+  margin: 0;
+  color: var(--pz-ui-fail);
+}
+
+.hint {
+  margin: auto;
+  color: var(--pz-ui-muted);
+}
+
+.stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--pz-ui-border);
+  border-radius: var(--pz-ui-radius);
+  background: #dedcd8;
+}
+
+/*
+ * 缩放不占布局：外层按缩放后的尺寸占位，内层用 transform 放大/缩小，
+ * `transform-origin: top left` 保证与"适应窗口"的换算同解。
+ */
+.scaler {
+  width: calc(var(--pz-page-w) * var(--pz-preview-zoom));
+  height: calc(var(--pz-page-h) * var(--pz-preview-zoom));
+  flex: none;
+}
+
+.scaled {
+  transform: scale(var(--pz-preview-zoom));
+  transform-origin: top left;
+}
+
+/* 叠加层落在页面坐标系内，几何一律 mm（AGENTS.md §3.8） */
+.slotLayer {
+  position: absolute;
+  inset: 0;
+}
+
+.slotBox {
+  position: absolute;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+
+.slotSelected {
+  border: 0.8mm dashed rgba(20, 20, 20, 0.8);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* 裁切视点手柄：6mm 的圆点在 0.4 倍预览下仍然可点，打印媒体下整层隐藏 */
+.focusHandle {
+  position: absolute;
+  width: 6mm;
+  height: 6mm;
+  margin: -3mm 0 0 -3mm;
+  border: 1mm solid #ffffff;
+  border-radius: 50%;
+  background: #1a1a18;
+  box-shadow: 0 0 0 0.6mm rgba(0, 0, 0, 0.35);
+  cursor: grab;
+  touch-action: none;
+}
+
+.focusHandle:active {
+  cursor: grabbing;
+}

@@ -13,6 +13,8 @@
   --pz-ui-gap: 16px;
   /* 左栏（照片列表）宽度：列表要能看清文件名与摘要，又不能挤走预览区 */
   --pz-rail-width: 390px;
+  /* 右栏（描述编辑）宽度：预览是视觉重心，右栏只放编辑控件 */
+  --pz-aside-width: 360px;
   --pz-ui-selected: #eef1f4;
   --pz-ui-target: #e7ebef;
   --pz-ui-font: system-ui, 'Segoe UI', 'Microsoft YaHei UI', sans-serif;

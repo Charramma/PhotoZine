@@ -5,7 +5,7 @@ import { derivedPath } from '@shared/domain/project/derivedFiles'
 import type { PageItem, ProjectDocument, RichText } from '@shared/domain/project/schema'
 import type { Template, TextSpec } from '@shared/domain/template/schema'
 import { pzfileUrl } from '@shared/fs/pzfileUrl'
-import type { ReactElement } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import { MagazinePage } from './MagazinePage'
 import { MagazineSlot } from './MagazineSlot'
 import { MagazineText } from './MagazineText'
@@ -20,6 +20,10 @@ export interface MagazineDocumentPageProps {
   pageNumber: number
   /** 取哪一档派生图：预览与打印档都由调用方给定，版面不认识"档位"这个概念 */
   imageDir: ProjectDir
+  /** 派生图补齐后换一份 URL 查询串，让浏览器重新取图；打印入口不传 */
+  imageVersion?: number
+  /** 编辑器叠加层（选中框、裁切手柄），落在页面坐标系内；打印媒体下由 `.pz-editor-only` 隐藏 */
+  overlay?: ReactNode
 }
 
 /**
@@ -30,7 +34,7 @@ export interface MagazineDocumentPageProps {
  * 引用失效或版式未知时按空处理，不猜内容（I-03、I-08），界面负责提示重排（FR-LAYOUT-02a）。
  */
 export function MagazineDocumentPage(props: MagazineDocumentPageProps) {
-  const { template, document, page, pageNumber, imageDir } = props
+  const { template, document, page, pageNumber, imageDir, imageVersion, overlay } = props
 
   const frame = PAGE_SIZES[document.layout.pageSize]
   const pattern = template.patterns.find((candidate) => candidate.id === page.patternId)
@@ -81,24 +85,26 @@ export function MagazineDocumentPage(props: MagazineDocumentPageProps) {
   const folioFont = folioStyle === undefined ? undefined : template.fonts[folioStyle.fontKey]
   // 截断是版面事实，必须在编辑器里常驻可见；打印入口加载 print.css 后整层隐藏（AGENTS.md §3.7）
   const clippedTexts = page.texts.filter((text) => text.overflowApplied === 'clip').length
+  const editorOverlay =
+    overlay === undefined && clippedTexts === 0 ? undefined : (
+      <>
+        {overlay}
+        {clippedTexts > 0 ? <span className={styles.overflowNotice}>本页 {clippedTexts} 处文字超长，已截断</span> : null}
+      </>
+    )
 
   return (
-    <MagazinePage
-      widthMm={frame.widthMm}
-      heightMm={frame.heightMm}
-      editorOverlay={
-        clippedTexts > 0 ? <span className={styles.overflowNotice}>本页 {clippedTexts} 处文字超长，已截断</span> : undefined
-      }
-    >
+    <MagazinePage widthMm={frame.widthMm} heightMm={frame.heightMm} editorOverlay={editorOverlay}>
       {pattern.slots.map((spec, index) => {
         const slot = page.slots[index]
         if (slot === undefined) return <MagazineSlot key={index} rect={spec.rect} photoUrl={null} />
         const photoId = slot.photoId
+        const url = photoId === null ? null : pzfileUrl(PZFILE_ROOT_PROJECT, derivedPath(imageDir, photoId))
         return (
           <MagazineSlot
             key={index}
             rect={spec.rect}
-            photoUrl={photoId === null ? null : pzfileUrl(PZFILE_ROOT_PROJECT, derivedPath(imageDir, photoId))}
+            photoUrl={url === null ? null : imageVersion === undefined ? url : `${url}?v=${imageVersion}`}
             fit={slot.fit ?? spec.fit}
             focus={slot.focus}
             zoom={slot.zoom ?? 1}
