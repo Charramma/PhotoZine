@@ -1,6 +1,7 @@
 import { autoLayoutDocument, computeLayout, type LayoutReport } from '@shared/domain/layout/computeLayout'
 import { switchPagePattern, type SwitchPageResult } from '@shared/domain/layout/switchPage'
-import type { ProjectDocument } from '@shared/domain/project/schema'
+import { setExportSettings, setShowPageNumbers } from '@shared/domain/project/settings'
+import type { ExportSettings, ProjectDocument } from '@shared/domain/project/schema'
 import type { Template } from '@shared/domain/template/schema'
 import { requestSave } from './saveCoordinator'
 import { useProjectSession } from './projectSession'
@@ -60,4 +61,13 @@ export function runSwitchPagePattern(pageId: string, patternId: string, template
     return outcome.ok ? outcome.document : null
   })
   return outcome
+}
+
+/** 导出画质与含封面是文档设置（FR-EXPORT-03），改它同样只走唯一写入口 */
+export function runSetExportSettings(patch: Partial<ExportSettings>): boolean {
+  return applyDocumentCommand((document) => setExportSettings(document, patch))
+}
+
+export function runSetShowPageNumbers(show: boolean): boolean {
+  return applyDocumentCommand((document) => setShowPageNumbers(document, show))
 }

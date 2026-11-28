@@ -185,6 +185,44 @@ export type PreviewEnsureResult = z.infer<typeof previewEnsureResultSchema>
 export const menuCommandSchema = z.enum(['open-project', 'import-photos', 'close-project'])
 export type MenuCommand = z.infer<typeof menuCommandSchema>
 
+/* ---------------------------------- 导出 ---------------------------------- */
+
+/** 失败阶段：界面据此说清"卡在哪一步"，日志与重试建议也按它归类（FR-EXPORT-01） */
+export const exportStageSchema = z.enum(['preflight', 'derive', 'print', 'merge', 'fonts', 'write'])
+export type ExportStage = z.infer<typeof exportStageSchema>
+
+/** 导出输入：文档快照 + 用户选定的绝对输出路径；画质与含封面在文档的 `export` 里（SSOT） */
+export const exportInputSchema = z.object({
+  requestId: z.uuid(),
+  root: z.string().min(1),
+  document: projectDocumentSchema,
+  outputPath: z.string().min(1)
+})
+export type ExportInput = z.infer<typeof exportInputSchema>
+
+export const exportProgressSchema = z.object({
+  requestId: z.uuid(),
+  stage: z.enum(['derive', 'print']),
+  done: z.number().int().min(0),
+  total: z.number().int().min(0),
+  /** 当前照片文件名或页区间，界面直接展示 */
+  label: z.string()
+})
+export type ExportProgress = z.infer<typeof exportProgressSchema>
+
+export const exportResultSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('done'),
+    path: z.string(),
+    pages: z.number().int().min(1),
+    bytes: z.number().int().min(1),
+    fonts: z.array(z.string())
+  }),
+  z.object({ kind: z.literal('cancelled') }),
+  z.object({ kind: z.literal('failed'), stage: exportStageSchema, reason: z.string() })
+])
+export type ExportResult = z.infer<typeof exportResultSchema>
+
 /* ---------------------------------- 通道 ---------------------------------- */
 
 /** 请求—响应通道 */
@@ -250,6 +288,29 @@ export const invokeContract = {
     input: z.object({ requestId: z.uuid() }),
     output: z.object({ cancelled: z.boolean() })
   },
+  /** 导出默认目标：项目 `export/` 下的"项目名-时间戳.pdf"，重名由主进程追加序号 */
+  'export:default-target': {
+    input: z.object({ root: z.string().min(1), projectName: z.string().min(1) }),
+    output: z.object({ path: z.string().min(1) })
+  },
+  /** 原生保存对话框：界面碰不到 `node:*`，选路径只能请主进程代问（AGENTS.md §3.1） */
+  'export:pick-path': {
+    input: z.object({ defaultPath: z.string().min(1) }),
+    output: z.object({ path: z.string().nullable() })
+  },
+  'export:start': {
+    input: exportInputSchema,
+    output: exportResultSchema
+  },
+  'export:cancel': {
+    input: z.object({ requestId: z.uuid() }),
+    output: z.object({ cancelled: z.boolean() })
+  },
+  /** 只允许揭示最近一次成功导出的文件，不接受界面传入任意路径 */
+  'export:reveal-last': {
+    input: z.void(),
+    output: z.object({ revealed: z.boolean() })
+  },
   'photo:import': {
     input: photoImportInputSchema,
     output: photoImportResultSchema
@@ -290,6 +351,8 @@ export const eventContract = {
     done: z.number().int().min(0),
     currentFile: z.string()
   }),
+  /** 导出进度（派生档补齐与分批打印两个阶段），界面禁止轮询（AGENTS.md §3.4） */
+  'export:progress': exportProgressSchema,
   'menu:command': z.object({ command: menuCommandSchema })
 } as const
 

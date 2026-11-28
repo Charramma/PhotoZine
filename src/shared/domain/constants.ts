@@ -45,7 +45,7 @@ export const PROJECT_SKELETON_DIRS: readonly string[] = Object.values(PROJECT_DI
 /**
  * 派生档（总体设计稿 §5）：界面与导出都按**档名**说话，不在各处自拼目录，
  * 避免"预览取的那一档"与"导出写的那一档"长得不一样。
- * 打印档随 T11 生成；预览档随按需补齐落地；在那之前版面只能取缩略图档。
+ * 缩略图在导入时生成、预览档打开后按需补齐、打印档导出前批量补齐。
  */
 export const DERIVED_TIER_NAMES = ['thumb', 'preview', 'print'] as const
 export type DerivedTier = (typeof DERIVED_TIER_NAMES)[number]
@@ -118,6 +118,13 @@ export const LAYOUT_FONT_FAMILIES = ['PZ Serif'] as const
 export type LayoutFontFamily = (typeof LAYOUT_FONT_FAMILIES)[number]
 
 /**
+ * 内置字体资产在 PDF 里的 PostScript 名（`scripts/build-fonts.mjs` 用 `sourceSuffix` 断言把住）。
+ * Chromium 把 CFF/WOFF2 版面的字形以 **Type3** 内嵌，字体名取自 `FontDescriptor` 而不是 CSS 家族名，
+ * 所以 PDF 自检按这份名单判断"仍是内置字体"：出现别的名字就说明有字形回落到了系统字体。
+ */
+export const LAYOUT_FONT_EMBED_NAMES = ['NotoSerifSC-Regular', 'NotoSerifSC-Bold'] as const
+
+/**
  * 应用自带资源的目录（相对应用根）与其中的子目录名（AGENTS.md §8.4：模板与字体禁止散落到 `src/`）。
  * 渲染进程取用写法固定为 `pzfile://app/<APP_RESOURCES_DIR>/<子目录>/<文件>`，
  * 主进程侧的绝对路径由 `src/main/appResources` 拼接，两处都从这里派生（SSOT）。
@@ -171,6 +178,18 @@ export const THUMBNAIL = { longEdgePx: 400, quality: 78 } as const
  * 打开项目后按需补齐（`preview:ensure`），缺失不阻塞主流程（AGENTS.md §5.5）。
  */
 export const PREVIEW_DERIVED = { longEdgePx: 1600, quality: 82 } as const
+
+/**
+ * 打印档（总体设计稿 §5）：导出前按版面放置尺寸 × 300DPI 求 `needPx`，
+ * 取首个 ≥ 需要的离散长边档位；超过最大档位时用原图档（不缩放，但受 `IMAGE_PIPELINE.maxPixels` 约束）。
+ * 离散化而非精确像素，避免微调 `focus` 就触发全量重转（AGENTS.md §6.2）。
+ */
+export const PRINT_DERIVED = {
+  quality: 90,
+  tiersPx: [1600, 2480, 3200] as const,
+  /** 300DPI 下每毫米的像素数（= 300 / 25.4），只由 printNeedPx 使用 */
+  pxPerMm: 300 / 25.4
+} as const
 
 /**
  * HEIC 解码产物（总体设计稿 §5）：摆正后的位图，是 HEIC 后续所有档位的图片来源，
@@ -251,3 +270,29 @@ export const PAGE_SIZES: Record<PageSizeKey, { widthMm: number; heightMm: number
   'A4-portrait': PAGE_A4,
   'A4-landscape': { widthMm: PAGE_A4.heightMm, heightMm: PAGE_A4.widthMm }
 }
+
+/** 导出画质档（需求文档 FR-EXPORT-01）：文档 `export.quality` 与导出对话框共用这一份枚举 */
+export const EXPORT_QUALITY = ['screen', 'dpi300', 'original'] as const
+export type ExportQuality = (typeof EXPORT_QUALITY)[number]
+
+export const EXPORT_QUALITY_LABELS: Record<ExportQuality, string> = {
+  screen: '屏幕档（体积小）',
+  dpi300: '300DPI（默认）',
+  original: '原图档（体积可能极大）'
+}
+
+/**
+ * 导出流水线（总体设计稿 §6）：批次大小、体积预警与体积估算系数集中在这里。
+ * `bytesPerPixel` 是 JPEG 的经验值，只用于"预计体积区间"，不作为任何硬性上限。
+ */
+export const EXPORT_PIPELINE = {
+  batchPages: 10,
+  /** 版面报到的最长等待：渲染进程崩溃或入口加载失败不会自己发就绪事件，必须由导出侧收口 */
+  printReadyTimeoutMs: 180_000,
+  oversizeMb: 100,
+  hugeMb: 400,
+  pageOverheadBytes: 80 * 1024,
+  bytesPerPixel: { screen: 0.22, dpi300: 0.34, original: 0.34 },
+  sizeRange: { low: 0.75, high: 1.35 },
+  diskMarginFactor: 1.2
+} as const

@@ -81,9 +81,9 @@ export function EditorView() {
 
   const printDocument = useCallback((): void => {
     if (document === undefined) return
-    // 开发检查用的打印通路：预览档与打印档的补齐属 T10/T11 的正式流水线，
-    // 这里仍取唯一已存在的缩略图档，断言的是版面通路，不是图的锐度
-    void openPrintWindow({ document, tier: 'thumb' }).then((opened) => setPrintWindowId(opened.windowId))
+    // 开发检查用的打印通路：取预览档（打开项目后已按需补齐），这样与编辑器预览只差"窗口"，
+    // 便于用像素对比验证"预览即导出"（§4.1、AGENTS.md §7.4）
+    void openPrintWindow({ document, tier: 'preview' }).then((opened) => setPrintWindowId(opened.windowId))
   }, [document])
 
   const dismissPrintWindow = useCallback((): void => {
@@ -185,7 +185,12 @@ export function EditorView() {
               >
                 渲染当前文档
               </button>
-              <button type="button" onClick={dismissPrintWindow} disabled={printWindowId === null}>
+              <button
+                type="button"
+                onClick={dismissPrintWindow}
+                disabled={printWindowId === null}
+                data-smoke="close-print"
+              >
                 关闭
               </button>
               <span className={styles.muted} data-smoke="print-state">

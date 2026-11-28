@@ -8,15 +8,22 @@ import {
   type EventPayload,
   type InvokeChannel,
   type InvokeInput,
-  type InvokeOutput,
-  type PrintSnapshot
+  type InvokeOutput
 } from '@shared/ipc/contract'
 import { cancelPhotoImport, runPhotoImport } from './image/importJobs'
 import { cancelPreviewEnsure, runPreviewEnsure } from './image/previewJobs'
+import { cancelExport, defaultExportTarget, revealLastExport, runExport } from './export/exportPdf'
 import { closeProject, openProject, saveProject } from './fs/projectStore'
 import { grantPzfileRoot, revokePzfileRoot } from './fs/pzfile'
 import { getTemplate, patternLookupForTemplate } from './templates/registry'
-import { closePrintWindow, createPrintWindow, getEditorWindow } from './windows'
+import {
+  closePrintWindow,
+  createPrintWindow,
+  getEditorWindow,
+  getPrintWindow,
+  loadPrintWindowEntry
+} from './windows'
+import { disposePrintWindow, markPrintReady, preparePrintWindow, takePrintSnapshot } from './printWindowState'
 
 interface HandleContext {
   senderId: number
@@ -63,12 +70,9 @@ async function askOpenDialog(options: Electron.OpenDialogOptions): Promise<Elect
 /** 所有图片扩展名摊平成一个列表，供文件选择器过滤；由导入准入表派生，白名单只此一份（AGENTS.md §2.2） */
 
 /**
- * 待渲染的版面输入（文档快照 + 派生档）：打印窗口是另一个渲染进程，读不到编辑器窗口的 store，
- * 由主进程中转一次（总体设计稿 §6 第 3 步）。窗口销毁或主动关闭时一并丢掉，
- * 下一次开窗必须重新注入，绝不拿上一本的版面去打印。
+ * 每个打印窗口的待渲染快照与就绪状态在 `printWindowState.ts` 里按窗口 id 管理：
+ * 编辑器的手动打印窗口与导出离屏窗口可能同时存在，全局只留一份会串版面。
  */
-let pendingPrint: PrintSnapshot | null = null
-
 export function registerIpcHandlers(): void {
   handle('app:get-info', () => ({
     name: app.getName(),
@@ -81,22 +85,27 @@ export function registerIpcHandlers(): void {
   }))
 
   handle('print-window:open', (snapshot) => {
-    pendingPrint = snapshot
-    return { windowId: createPrintWindow().id }
+    const window = createPrintWindow()
+    // 用 webContents.id 而不是 BrowserWindow.id：打印页回传时的 senderId 是前者（两者不是同一个数）
+    const windowId = window.webContents.id
+    preparePrintWindow(windowId, snapshot)
+    loadPrintWindowEntry(window)
+    return { windowId }
   })
 
-  handle('print-window:take', () => {
-    const snapshot = pendingPrint
-    pendingPrint = null
-    return { snapshot }
-  })
+  handle('print-window:take', (_input, context) => ({ snapshot: takePrintSnapshot(context.senderId) }))
 
   handle('print-window:report-ready', ({ pages }, context) => {
-    notifyEditor('print-window:ready', { windowId: context.senderId, pages, at: new Date().toISOString() })
+    markPrintReady(context.senderId, pages)
+    // 只有编辑器的打印窗口需要把"渲染完成"回显到界面；导出窗口的完成由任务自己等
+    if (getPrintWindow()?.webContents.id === context.senderId) {
+      notifyEditor('print-window:ready', { windowId: context.senderId, pages, at: new Date().toISOString() })
+    }
   })
 
   handle('print-window:close', () => {
-    pendingPrint = null
+    const window = getPrintWindow()
+    if (window !== null) disposePrintWindow(window.webContents.id)
     closePrintWindow()
   })
 
@@ -151,4 +160,31 @@ export function registerIpcHandlers(): void {
   )
 
   handle('preview:cancel', ({ requestId }) => ({ cancelled: cancelPreviewEnsure(requestId) }))
+
+  handle('export:default-target', ({ root, projectName }) => ({
+    path: defaultExportTarget(root, projectName, new Date())
+  }))
+
+  handle('export:pick-path', async ({ defaultPath }) => {
+    const options = {
+      title: '导出 PDF',
+      defaultPath,
+      buttonLabel: '导出',
+      filters: [{ name: 'PDF 文档', extensions: ['pdf'] }]
+    }
+    const owner = getEditorWindow()
+    const picked =
+      owner === null || owner.isDestroyed()
+        ? await dialog.showSaveDialog(options)
+        : await dialog.showSaveDialog(owner, options)
+    return { path: picked.canceled || picked.filePath === '' ? null : picked.filePath }
+  })
+
+  handle('export:start', (input, context) =>
+    runExport(input, (progress) => context.emit('export:progress', progress))
+  )
+
+  handle('export:cancel', ({ requestId }) => ({ cancelled: cancelExport(requestId) }))
+
+  handle('export:reveal-last', () => ({ revealed: revealLastExport() }))
 }

@@ -4,7 +4,7 @@ import { makeDocument, makePhotoList } from '@shared/domain/project/__fixtures__
 import type { ProjectDocument } from '@shared/domain/project/schema'
 import { templateSchema } from '@shared/domain/template/schema'
 import editorialWhiteJson from '../../../resources/templates/editorial-white.json'
-import { applyDocumentCommand, runAutoLayout, runSwitchPagePattern } from './documentCommands'
+import { applyDocumentCommand, runAutoLayout, runSetExportSettings, runSetShowPageNumbers, runSwitchPagePattern } from './documentCommands'
 import { useProjectSession } from './projectSession'
 
 /**
@@ -94,6 +94,49 @@ describe('runAutoLayout', () => {
     open(makeDocument(), '该项目已在别处打开')
 
     expect(runAutoLayout(template).kind).toBe('refused')
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+})
+
+describe('runSetExportSettings', () => {
+  it('改导出画质并写盘', () => {
+    open(makeDocument())
+
+    expect(runSetExportSettings({ quality: 'screen' })).toBe(true)
+
+    expect(session()?.document.export.quality).toBe('screen')
+    expect(requestSave).toHaveBeenCalledTimes(1)
+  })
+
+  it('值没变时不写盘', () => {
+    open(makeDocument())
+
+    expect(runSetExportSettings({ quality: 'dpi300' })).toBe(false)
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+
+  it('只读会话拒绝写入', () => {
+    open(makeDocument(), '该项目已在别处打开')
+
+    expect(runSetExportSettings({ includeCover: false })).toBe(false)
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+})
+
+describe('runSetShowPageNumbers', () => {
+  it('切换页码开关并写盘', () => {
+    open(makeDocument())
+
+    expect(runSetShowPageNumbers(false)).toBe(true)
+
+    expect(session()?.document.layout.showPageNumbers).toBe(false)
+    expect(requestSave).toHaveBeenCalledTimes(1)
+  })
+
+  it('状态没变时不写盘', () => {
+    open(makeDocument())
+
+    expect(runSetShowPageNumbers(true)).toBe(false)
     expect(requestSave).not.toHaveBeenCalled()
   })
 })

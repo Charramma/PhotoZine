@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import decodeHeic from 'heic-decode'
-import { HEIC_DERIVED, IMAGE_PIPELINE, PREVIEW_DERIVED, THUMBNAIL } from '@shared/domain/constants'
+import { HEIC_DERIVED, IMAGE_PIPELINE, PREVIEW_DERIVED, PRINT_DERIVED, THUMBNAIL } from '@shared/domain/constants'
+import { PRINT_MAX_LONG_EDGE, type PrintTier } from '@shared/domain/export/printTiers'
 import { geometryFromDecoded, type PhotoGeometry } from './probe'
 import { sharp, type Sharp } from './sharpRuntime'
 
@@ -47,6 +48,16 @@ const PREVIEW_RESIZE = {
 /** 预览档：版面预览用，同样从原图出并摆正，档位规格只此一处（§5） */
 export async function writePreview(source: string, target: string): Promise<void> {
   await writeJpeg(sharp(source).rotate().resize(PREVIEW_RESIZE), target, PREVIEW_DERIVED.quality)
+}
+
+/** 打印档：档位由导出的放置尺寸求出（§5），原图档用 40MP 预算封顶而不是无上限解码 */
+export async function writePrint(source: string, target: string, tier: PrintTier): Promise<void> {
+  const longEdge = tier === 'original' ? PRINT_MAX_LONG_EDGE : tier
+  await writeJpeg(
+    sharp(source).rotate().resize({ width: longEdge, height: longEdge, fit: 'inside', withoutEnlargement: true }),
+    target,
+    PRINT_DERIVED.quality
+  )
 }
 
 export interface HeicDerived {

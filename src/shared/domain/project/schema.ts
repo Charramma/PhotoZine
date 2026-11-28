@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { normalizeNameSegment } from '@shared/fs/relativePath'
-import { DESCRIPTION_MAX_CHARS, PAGE_SIZE_KEYS, PROJECT_NAME_MAX_LENGTH } from '../constants'
+import { DESCRIPTION_MAX_CHARS, EXPORT_QUALITY, PAGE_SIZE_KEYS, PROJECT_NAME_MAX_LENGTH } from '../constants'
 
 /**
  * `project.json` 的唯一真值：校验器与类型同源（AGENTS.md §5.1）。
@@ -181,7 +181,7 @@ export type ProjectLayout = z.infer<typeof layoutSchema>
  * 因此不存在"开关关闭后泄漏"的通路（总体设计稿 §6，AGENTS.md §5.10）。
  */
 export const exportSettingsSchema = z.object({
-  quality: z.enum(['screen', 'dpi300', 'original']),
+  quality: z.enum(EXPORT_QUALITY),
   includeCover: z.boolean()
 })
 export type ExportSettings = z.infer<typeof exportSettingsSchema>

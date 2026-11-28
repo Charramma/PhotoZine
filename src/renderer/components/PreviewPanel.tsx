@@ -19,6 +19,7 @@ import { getTemplate } from '../api/template'
 import { applyDocumentCommand, runAutoLayout, runSwitchPagePattern } from '../store/documentCommands'
 import { useProjectSession } from '../store/projectSession'
 import { ConfirmDialog } from './ConfirmDialog'
+import { ExportDialog } from './ExportDialog'
 import styles from './PreviewPanel.module.css'
 
 /**
@@ -122,6 +123,7 @@ export function PreviewPanel() {
   const [jumpValue, setJumpValue] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
   const [pendingReport, setPendingReport] = useState<LayoutReport | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
   const stageRef = useRef<HTMLDivElement>(null)
   const dragCleanupRef = useRef<(() => void) | null>(null)
 
@@ -458,6 +460,9 @@ export function PreviewPanel() {
           <button type="button" onClick={fitToWindow} data-smoke="preview-fit">
             适应窗口
           </button>
+          <button type="button" onClick={() => setZoom(1)} data-smoke="preview-actual-size">
+            实际大小
+          </button>
         </div>
 
         <div className={styles.group}>
@@ -490,6 +495,14 @@ export function PreviewPanel() {
               {page.locked ? '解除锁定' : '锁定本页'}
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setExportOpen(true)}
+            disabled={!writable || template === null || pageCount === 0}
+            data-smoke="export-open"
+          >
+            导出 PDF
+          </button>
         </div>
 
         {status !== null && (
@@ -561,6 +574,10 @@ export function PreviewPanel() {
       </div>
 
       {template !== null && <MagazineFonts fonts={template.fonts} />}
+
+      {template !== null && (
+        <ExportDialog open={exportOpen} template={template} onClose={() => setExportOpen(false)} />
+      )}
 
       <ConfirmDialog
         open={pendingReport !== null}

@@ -12,7 +12,7 @@
  * 三条门禁，任一不过就不产出：
  * 1. 源字体必须覆盖样本字符集（覆盖不到的字符在这里就报出来，不留到打印店发现）
  * 2. 子集必须覆盖同一份样本字符集（子集过程丢字属于工具 bug，必须让它失败）
- * 3. 产物必须是**静态字重**（可变字体在 printToPDF 下退化为 Type3，实测见 §4.5）
+ * 3. 产物必须是**静态字重**（可变字体在 printToPDF 下的嵌入与体积不可控，实测见 §4.5）
  *
  * 源字体缓存在工作区之外，仓库里只留有许可证与子集产物。
  */
@@ -112,10 +112,14 @@ function missingFrom(font, characters) {
   return missing
 }
 
-/** 静态字重门禁：可变字体在 printToPDF 下不嵌入本体而退化为 Type3（§4.5 实测），一律拒绝 */
+/**
+ * 静态字重门禁：版面只允许单字重实例，可变字体一律拒绝。
+ * 注：CFF/WOFF2 子集在 Chromium 的 `printToPDF` 下本来就写成 Type3（字形在 `CharProcs` 里，
+ * 仍是自包含嵌入），这与"可变字体体积与字形表现不可控"是两件事，别混为一谈（§4.5、§6）。
+ */
 function assertStaticInstance(font, label) {
   if (font.variableFonts?.length > 0) {
-    throw new Error(`${label} 是可变字体：printToPDF 不嵌入 VF 本体而退化为 Type3（§4.5 实测）`)
+    throw new Error(`${label} 是可变字体：版面只允许静态实例（§4.5）`)
   }
 }
 

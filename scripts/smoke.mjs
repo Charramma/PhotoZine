@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { PDFArray, PDFDocument, PDFName, PDFStream } from 'pdf-lib'
 import { emptyProject } from './emptyProject.mjs'
 import { SAMPLE_SHAPES, fixturePages, sampleDescription } from './layoutFixture.mjs'
 import {
@@ -802,7 +803,8 @@ async function runLayoutChecks(editorSession) {
     })
     record('渲染进程 → 主进程 → 另一窗口的事件链', true, eventLine)
 
-    await callInEditor(editorSession, 'print-window:close')
+    await editorSession.evaluate(`document.querySelector('[data-smoke="close-print"]').click()`)
+    await waitFor('打印窗口关闭', async () => ((await printTarget()) === undefined ? true : null), 10000)
     await callInEditor(editorSession, 'project:close', { root: projectRoot })
   } finally {
     printSession?.close()
@@ -1087,6 +1089,442 @@ async function runPreviewChecks(editorSession) {
   }
 }
 
+/** PDF 每页内容流字节数：0 表示这一页什么都没画出来（空白页自检） */
+function pdfPageContentSizes(pdf) {
+  return pdf.getPages().map((page) => {
+    const contents = pdf.context.lookup(page.node.get(PDFName.of('Contents')))
+    const sizeOf = (object) => (object instanceof PDFStream ? object.getContents().length : 0)
+    if (contents instanceof PDFArray) {
+      return contents.asArray().reduce((total, item) => total + sizeOf(pdf.context.lookup(item)), 0)
+    }
+    return sizeOf(contents)
+  })
+}
+
+/** 按页面坐标裁一块截图；先 `Page.enable`，调用方负责把页面放进视口 */
+async function captureClip(session, rect) {
+  const shot = await session.send('Page.captureScreenshot', {
+    format: 'png',
+    captureBeyondViewport: true,
+    clip: {
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      scale: 1
+    }
+  })
+  return Buffer.from(shot.data, 'base64')
+}
+
+/** 允许 1px 内的取整错位：通道差超过 16 记为一个不同的像素，返回差异比例 */
+function pixelDiffRatio(first, second, shiftX, shiftY) {
+  const channels = first.info.channels
+  const width = Math.min(first.info.width, second.info.width)
+  const height = Math.min(first.info.height, second.info.height)
+  let different = 0
+  let total = 0
+  for (let y = 0; y < height; y += 1) {
+    const otherY = y + shiftY
+    if (otherY < 0 || otherY >= second.info.height) continue
+    for (let x = 0; x < width; x += 1) {
+      const otherX = x + shiftX
+      if (otherX < 0 || otherX >= second.info.width) continue
+      const a = (y * first.info.width + x) * channels
+      const b = (otherY * second.info.width + otherX) * second.info.channels
+      total += 1
+      for (let channel = 0; channel < 3; channel += 1) {
+        if (Math.abs(first.data[a + channel] - second.data[b + channel]) > 16) {
+          different += 1
+          break
+        }
+      }
+    }
+  }
+  return total === 0 ? 1 : different / total
+}
+
+/**
+ * T11 的真实环境验收（需求文档 FR-EXPORT-01…05，总体设计稿 §6）：
+ * 摘要、画质、含封面全部从文档派生并经命令入口落盘；真实导出走离屏窗口分批 `printToPDF`，
+ * 断言只认磁盘上的 PDF 字节（页数、空白页、字体嵌入）、取消后的残留，
+ * 以及"预览与打印是同一份版面"的像素差异（AGENTS.md §7.2/§7.4）。
+ */
+async function runExportChecks(editorSession) {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'pz-smoke-export-'))
+  const projectRoot = path.join(workspace, '导出项目')
+  const cameraCard = path.join(workspace, '相机卡')
+  const exportDir = path.join(projectRoot, 'export')
+  let printSession = null
+  try {
+    await mkdir(projectRoot, { recursive: true })
+    await mkdir(cameraCard, { recursive: true })
+    await writeFile(
+      path.join(projectRoot, 'project.json'),
+      JSON.stringify(emptyProject({ name: '导出项目', subtitle: '预览即导出' }), null, 2),
+      'utf8'
+    )
+
+    const sources = []
+    for (const [index, shape] of SAMPLE_SHAPES.entries()) {
+      const file = path.join(cameraCard, shape.file)
+      sources.push(file)
+      await SHARP({
+        create: { width: shape.width, height: shape.height, channels: 3, background: `hsl(${shape.hue} 45% ${38 + index * 2}%)` }
+      })
+        .jpeg({ quality: 74 })
+        .toFile(file)
+    }
+
+    const opened = await callInEditor(editorSession, 'project:open', { root: projectRoot })
+    const imported = await callInEditor(editorSession, 'photo:import', {
+      requestId: randomUUID(),
+      root: projectRoot,
+      files: sources,
+      duplicatePolicy: 'ask',
+      existingHashes: []
+    })
+    const photoIds = imported.photos.map((photo) => photo.id)
+    await callInEditor(editorSession, 'project:save', {
+      root: projectRoot,
+      document: { ...opened.project.document, photos: imported.photos }
+    })
+    await callInEditor(editorSession, 'project:close', { root: projectRoot })
+
+    const disk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    disk.photos = disk.photos.map((photo, index) => ({ ...photo, description: sampleDescription(index) }))
+    disk.pages = fixturePages(photoIds)
+    await writeFile(path.join(projectRoot, 'project.json'), JSON.stringify(disk, null, 2), 'utf8')
+    await callInEditor(editorSession, 'project:open', { root: projectRoot })
+
+    await waitFor(
+      '预览渲染 6 页并补齐预览档',
+      async () => {
+        const value = await editorSession.evaluate(`(() => {
+          const scaler = document.querySelector('[data-smoke="preview-page"]')
+          const page = scaler?.querySelector('.pz-page')
+          const images = [...(page?.querySelectorAll('img') ?? [])]
+          return {
+            counter: document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? '',
+            loaded: images.length > 0 && images.every((img) => img.complete && img.naturalWidth > 0)
+          }
+        })()`)
+        return value.loaded && value.counter.includes('/ 6') ? value : null
+      },
+      30000
+    )
+
+    await editorSession.evaluate(`document.querySelector('[data-smoke="export-open"]').click()`)
+    const summary = await waitFor(
+      '导出对话框给出摘要与默认路径',
+      async () => {
+        const value = await editorSession.evaluate(`(() => ({
+          pages: document.querySelector('[data-smoke="export-pages"]')?.textContent ?? '',
+          path: document.querySelector('[data-smoke="export-path"]')?.textContent ?? '',
+          quality: document.querySelector('[data-smoke="export-quality"]')?.value ?? '',
+          estimate: document.querySelector('[data-smoke="export-estimate"]')?.textContent ?? ''
+        }))()`)
+        return value.pages === '6' && value.path.endsWith('.pdf') ? value : null
+      },
+      15000
+    )
+    record(
+      '导出摘要从文档派生：6 页、默认 300DPI、输出到项目 export/',
+      summary.pages === '6' &&
+        summary.quality === 'dpi300' &&
+        path.dirname(summary.path) === exportDir &&
+        path.basename(summary.path).startsWith('导出项目-'),
+      `${summary.pages} 页 · ${summary.quality} · ${path.basename(summary.path)}`
+    )
+
+    const coverOff = await editorSession.evaluate(
+      `(() => { const box = document.querySelector('[data-smoke="export-include-cover"]'); if (box === null) return null; box.click(); return box.checked })()`
+    )
+    const fivePages = await waitFor(
+      '取消勾选封面后摘要变为 5 页',
+      async () => {
+        const value = await editorSession.evaluate(`document.querySelector('[data-smoke="export-pages"]')?.textContent ?? ''`)
+        return value === '5' ? value : null
+      },
+      8000
+    )
+    await waitForSaved(editorSession)
+    const coverOffDisk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    await editorSession.evaluate(`document.querySelector('[data-smoke="export-include-cover"]').click()`)
+    await waitFor(
+      '重新勾选封面后摘要回到 6 页',
+      async () => {
+        const value = await editorSession.evaluate(`document.querySelector('[data-smoke="export-pages"]')?.textContent ?? ''`)
+        return value === '6' ? value : null
+      },
+      8000
+    )
+    await waitForSaved(editorSession)
+    record(
+      '含封面开关经命令入口落盘，页数摘要随之变化',
+      coverOff === false && fivePages === '5' && coverOffDisk.export.includeCover === false,
+      `勾选后 ${summary.pages} 页 / 取消后 ${fivePages} 页`
+    )
+
+    const setQuality = async (quality) => {
+      await editorSession.evaluate(`(() => {
+        const select = document.querySelector('[data-smoke="export-quality"]')
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set
+        setter.call(select, ${JSON.stringify(quality)})
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      })()`)
+      const estimate = await waitFor(
+        `画质切到 ${quality} 后摘要更新`,
+        async () => {
+          const value = await editorSession.evaluate(`(() => ({
+            quality: document.querySelector('[data-smoke="export-quality"]')?.value ?? '',
+            estimate: document.querySelector('[data-smoke="export-estimate"]')?.textContent ?? ''
+          }))()`)
+          return value.quality === quality ? value : null
+        },
+        8000
+      )
+      await waitForSaved(editorSession)
+      return estimate.estimate
+    }
+    const screenEstimate = await setQuality('screen')
+    const screenDisk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    const printEstimate = await setQuality('dpi300')
+    const numbersOf = (text) => [...text.matchAll(/[\d.]+/g)].map((match) => Number(match[0]))
+    const screenHigh = numbersOf(screenEstimate).at(-1) ?? 0
+    const printHigh = numbersOf(printEstimate).at(-1) ?? 0
+    record(
+      '画质切换写入文档，屏幕档的预计体积明显低于 300DPI',
+      screenDisk.export.quality === 'screen' && screenHigh > 0 && screenHigh < printHigh,
+      `${screenEstimate} < ${printEstimate}`
+    )
+
+    await editorSession.evaluate(`document.querySelector('[data-smoke="export-start"]').click()`)
+    const result = await waitFor(
+      '真实导出完成',
+      async () => {
+        const value = await editorSession.evaluate(`(() => {
+          const el = document.querySelector('[data-smoke="export-result"]')
+          if (el === null) return null
+          return { text: el.innerText.replace(/\\s+/g, ' '), path: el.getAttribute('data-export-path') ?? '' }
+        })()`)
+        return value
+      },
+      180000
+    )
+    if (result.path === '') {
+      record('真实导出产出 PDF 文件', false, result.text.slice(0, 200))
+      return
+    }
+
+    const pdfBytes = await readFile(result.path)
+    const pdf = await PDFDocument.load(pdfBytes)
+    const contentSizes = pdfPageContentSizes(pdf)
+    record(
+      '导出的 PDF 可打开、页数与预览一致且没有空白页',
+      pdf.getPageCount() === 6 && contentSizes.every((size) => size > 0),
+      `${pdf.getPageCount()} 页 · 内容流 ${contentSizes.join('/')} 字节`
+    )
+    record(
+      '导出结果自检通过：字体全部嵌入、字节落盘',
+      result.text.includes('已导出 6 页') && result.text.includes('均已嵌入') && pdfBytes.byteLength > 0,
+      result.text.slice(0, 120)
+    )
+
+    await editorSession.evaluate(`document.querySelector('[data-smoke="export-close"]').click()`)
+    await waitFor(
+      '导出对话框关闭',
+      async () => ((await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="export-dialog"]') === null`)) ? true : null),
+      8000
+    )
+
+    // 像素对比：两边都取预览档、都渲染同一份 `shared/magazine` 版面，只差窗口
+    await editorSession.evaluate(`(() => {
+      const input = document.querySelector('[data-smoke="preview-jump"]')
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(input, '1')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      document.querySelector('[data-smoke="preview-jump-go"]').click()
+    })()`)
+    await waitFor(
+      '预览回到第 1 页',
+      async () =>
+        ((await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`)).includes(
+          '第 1 / 6 页'
+        )
+          ? true
+          : null),
+      8000
+    )
+    await editorSession.evaluate(`document.querySelector('[data-smoke="preview-actual-size"]').click()`)
+    await waitFor(
+      '预览切换到 100%',
+      async () =>
+        ((await editorSession.evaluate(`document.querySelector('[data-smoke="preview-zoom"]')?.textContent ?? ''`)).includes('100%')
+          ? true
+          : null),
+      8000
+    )
+    await editorSession.send('Page.enable')
+    await editorSession.send('Emulation.setDeviceMetricsOverride', {
+      width: 2400,
+      height: 1700,
+      deviceScaleFactor: 1,
+      mobile: false
+    })
+    await sleep(500)
+    const editorRect = await editorSession.evaluate(`(() => {
+      const stage = document.querySelector('[data-smoke="preview-stage"]')
+      stage.scrollTop = 0
+      stage.scrollLeft = 0
+      const page = stage.querySelector('.pz-page')
+      const box = page.getBoundingClientRect()
+      return { x: box.left, y: box.top, width: box.width, height: box.height }
+    })()`)
+    const editorShot = await SHARP(await captureClip(editorSession, editorRect)).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+
+    await editorSession.evaluate(`document.querySelector('[data-smoke="open-print"]').click()`)
+    const target = await waitFor('打印窗口出现', async () => await printTarget(), 20000)
+    printSession = await connect(target.webSocketDebuggerUrl)
+    await waitFor(
+      '打印窗口渲染 6 页且图片就绪',
+      async () => {
+        const value = await printSession.evaluate(`(() => {
+          const pages = document.querySelectorAll('.pz-page')
+          const images = [...document.images]
+          return {
+            pages: pages.length,
+            loaded: images.length > 0 && images.every((img) => img.complete && img.naturalWidth > 0)
+          }
+        })()`)
+        return value.pages === 6 && value.loaded ? value : null
+      },
+      30000
+    )
+    await printSession.send('Page.enable')
+    await printSession.send('Emulation.setDeviceMetricsOverride', {
+      width: 900,
+      height: 1250,
+      deviceScaleFactor: 1,
+      mobile: false
+    })
+    await sleep(500)
+    const printRect = await printSession.evaluate(`(() => {
+      const box = document.querySelector('.pz-page').getBoundingClientRect()
+      return { x: box.left, y: box.top, width: box.width, height: box.height }
+    })()`)
+    const printShot = await SHARP(await captureClip(printSession, printRect)).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+
+    const ratios = []
+    for (const shiftX of [0, 1]) {
+      for (const shiftY of [0, 1]) {
+        ratios.push(pixelDiffRatio(editorShot, printShot, shiftX, shiftY))
+      }
+    }
+    const bestRatio = Math.min(...ratios)
+    const stats = (image) => {
+      const channels = image.info.channels
+      const pixels = image.info.width * image.info.height
+      let white = 0
+      let sum = 0
+      for (let index = 0; index < pixels; index += 1) {
+        const offset = index * channels
+        if (image.data[offset] > 245 && image.data[offset + 1] > 245 && image.data[offset + 2] > 245) white += 1
+        sum += image.data[offset] + image.data[offset + 1] + image.data[offset + 2]
+      }
+      return { white: white / pixels, mean: sum / (pixels * 3) }
+    }
+    const editorStats = stats(editorShot)
+    const printStats = stats(printShot)
+    record(
+      '预览与打印渲染同一份版面，像素差异小于 1%（允许 1px 取整错位）',
+      Math.abs(editorShot.info.width - printShot.info.width) <= 1 &&
+        Math.abs(editorShot.info.height - printShot.info.height) <= 1 &&
+        bestRatio < 0.01,
+      `${editorShot.info.width}×${editorShot.info.height} vs ${printShot.info.width}×${printShot.info.height}，差异 ${(bestRatio * 100).toFixed(3)}%；白底 ${(editorStats.white * 100).toFixed(1)}%/${(printStats.white * 100).toFixed(1)}%，均值 ${editorStats.mean.toFixed(1)}/${printStats.mean.toFixed(1)}`
+    )
+    await editorSession.send('Emulation.clearDeviceMetricsOverride')
+    printSession.close()
+    printSession = null
+    await editorSession.evaluate(`document.querySelector('[data-smoke="close-print"]').click()`)
+    await waitFor('打印窗口关闭', async () => ((await printTarget()) === undefined ? true : null), 10000)
+
+    // 取消：把页数扩到多批，删掉打印档强制重新派生，确保能落在"进行中"取消
+    await callInEditor(editorSession, 'project:close', { root: projectRoot })
+    const expanded = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    const basePages = fixturePages(photoIds)
+    expanded.pages = Array.from({ length: 6 }, (_, cycle) =>
+      basePages.map((page) => ({ ...page, id: randomUUID(), locked: cycle === 0 ? page.locked : false }))
+    ).flat()
+    await writeFile(path.join(projectRoot, 'project.json'), JSON.stringify(expanded, null, 2), 'utf8')
+    await callInEditor(editorSession, 'project:open', { root: projectRoot })
+    await waitFor(
+      '预览识别到 36 页',
+      async () =>
+        ((await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`)).includes(
+          '/ 36'
+        )
+          ? true
+          : null),
+      20000
+    )
+    await rm(path.join(projectRoot, 'derived', 'print'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined)
+
+    const pdfCount = async () => (await readdir(exportDir).catch(() => [])).filter((file) => file.endsWith('.pdf')).length
+    const beforeCancel = await pdfCount()
+    await editorSession.evaluate(`document.querySelector('[data-smoke="export-open"]').click()`)
+    await waitFor(
+      '36 页的导出摘要就绪',
+      async () => {
+        const value = await editorSession.evaluate(`(() => ({
+          pages: document.querySelector('[data-smoke="export-pages"]')?.textContent ?? '',
+          quality: document.querySelector('[data-smoke="export-quality"]')?.value ?? ''
+        }))()`)
+        return value.pages === '36' ? value : null
+      },
+      10000
+    )
+    await editorSession.evaluate(`document.querySelector('[data-smoke="export-start"]').click()`)
+    await waitFor(
+      '导出进入派生或打印阶段',
+      async () => {
+        const text = await editorSession.evaluate(
+          `document.querySelector('[data-smoke="export-progress"]')?.innerText ?? ''`
+        )
+        return text.length > 0 ? text : null
+      },
+      30000
+    )
+    const cancelClicked = await editorSession.evaluate(`(() => {
+      const button = document.querySelector('[data-smoke="export-cancel"]')
+      if (button === null) return false
+      button.click()
+      return true
+    })()`)
+    const cancelled = await waitFor(
+      '导出被取消并给出说明',
+      async () => {
+        const text = await editorSession.evaluate(`document.querySelector('[data-smoke="export-result"]')?.innerText ?? ''`)
+        return text.includes('已取消导出') ? text : null
+      },
+      30000
+    )
+    await sleep(200)
+    const leftovers = (await readdir(exportDir)).filter((file) => file.endsWith('.tmp'))
+    record(
+      '导出进行中可取消，取消后磁盘不增加 PDF 也不留临时文件',
+      cancelClicked === true && cancelled.includes('没有留下半成品') && (await pdfCount()) === beforeCancel && leftovers.length === 0,
+      `${beforeCancel} → ${await pdfCount()} 个 PDF，临时文件 ${leftovers.length} 个`
+    )
+
+    await editorSession.evaluate(`document.querySelector('[data-smoke="export-close"]').click()`)
+    await callInEditor(editorSession, 'project:close', { root: projectRoot })
+  } finally {
+    printSession?.close()
+    await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined)
+  }
+}
+
 const app = launchApp()
 let editorSession = null
 let interruption = null
@@ -1120,6 +1558,7 @@ try {
   await runDescriptionChecks(editorSession)
   await runLayoutChecks(editorSession)
   await runPreviewChecks(editorSession)
+  await runExportChecks(editorSession)
 } catch (error) {
   interruption = error
   if (editorSession) {

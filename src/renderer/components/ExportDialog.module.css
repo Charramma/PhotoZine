@@ -1,0 +1,158 @@
+/*
+ * 导出对话框（FR-EXPORT-01/03/04）：中性色底、克制排版，颜色只用于状态与警告。
+ * 尺寸单位用 px；版面几何不在这里，不受 mm 约束。
+ */
+
+.dialog {
+  width: min(600px, calc(100% - 48px));
+  border: 1px solid var(--pz-ui-border);
+  border-radius: 10px;
+  padding: 20px 22px;
+  background: var(--pz-ui-surface);
+  color: var(--pz-ui-text);
+  font-family: var(--pz-ui-font);
+  font-size: 14px;
+}
+
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dialog::backdrop {
+  background: rgba(20, 20, 20, 0.36);
+}
+
+.title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+}
+
+.field,
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--pz-ui-text);
+}
+
+.field select {
+  min-width: 190px;
+}
+
+.path {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pathLabel {
+  flex: none;
+  color: var(--pz-ui-muted);
+}
+
+.pathText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--pz-ui-mono);
+  font-size: 12px;
+  color: var(--pz-ui-muted);
+}
+
+.summary {
+  display: flex;
+  gap: 28px;
+  margin: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--pz-ui-border);
+  border-bottom: 1px solid var(--pz-ui-border);
+}
+
+.summary div {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.summary dt {
+  color: var(--pz-ui-muted);
+  font-size: 12px;
+}
+
+.summary dd {
+  margin: 0;
+  font-family: var(--pz-ui-mono);
+  font-size: 13px;
+}
+
+.warnings {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--pz-ui-pending);
+  font-size: 13px;
+  display: grid;
+  gap: 4px;
+}
+
+.progress {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--pz-ui-muted);
+}
+
+.progress progress {
+  width: 100%;
+}
+
+.result p {
+  margin: 0;
+}
+
+.failure {
+  padding: 10px 12px;
+  border-radius: var(--pz-ui-radius);
+  background: #fbeeed;
+  color: var(--pz-ui-fail);
+  font-size: 13px;
+}
+
+.failure p {
+  margin: 0;
+}
+
+.muted {
+  color: var(--pz-ui-muted);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.primary {
+  border-color: var(--pz-ui-text);
+  background: var(--pz-ui-text);
+  color: #ffffff;
+}
+
+.primary:disabled {
+  opacity: 0.45;
+}

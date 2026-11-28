@@ -66,7 +66,8 @@ export function getEditorWindow(): BrowserWindow | null {
 /**
  * 打印窗口每次重建：上一份版面绝不复用，
  * 这是导出结果与当前文档一致的前提（总体设计稿 §6）。
- * 要渲染的文档快照由 `ipc.ts` 暂存，窗口挂载后自己来取（另一个渲染进程读不到编辑器的 store）。
+ * 窗口创建与加载分开：调用方先登记快照（按窗口 id），再加载入口，
+ * 避免打印页在快照登记前就来取。
  */
 export function createPrintWindow(): BrowserWindow {
   printWindow?.destroy()
@@ -82,8 +83,23 @@ export function createPrintWindow(): BrowserWindow {
     printWindow = null
   })
 
-  loadRendererEntry(printWindow, 'print/index.html')
   return printWindow
+}
+
+/** 离屏导出窗口：不展示、不占用编辑器的打印窗口，生命周期由导出任务持有 */
+export function createExportPrintWindow(): BrowserWindow {
+  const base = buildOptions(PRINT_WINDOW)
+  return new BrowserWindow({
+    ...base,
+    title: 'PhotoZine · 导出渲染',
+    show: false,
+    // 隐藏窗口默认会被节流，rAF 可能不跑；打印就绪协议用 rAF 收尾（§6），必须关掉节流
+    webPreferences: { ...base.webPreferences, backgroundThrottling: false }
+  })
+}
+
+export function loadPrintWindowEntry(win: BrowserWindow): void {
+  loadRendererEntry(win, 'print/index.html')
 }
 
 export function getPrintWindow(): BrowserWindow | null {
