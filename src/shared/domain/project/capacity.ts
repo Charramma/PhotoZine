@@ -1,5 +1,5 @@
 import { TEXT_METRICS } from '../constants'
-import type { RichText } from './schema'
+import type { RichText, TextBlock, TextRun } from './schema'
 
 /**
  * 排版度量（总体设计稿 §4.2、§4.4）：把"这段文字有多长"和"这块地方能放多少字"
@@ -24,16 +24,19 @@ const WIDE_RANGES: readonly (readonly [number, number])[] = [
   [0xffe0, 0xffe4]
 ]
 
+/** 一个字符占几个"字"：全角记 1，其余按折算系数（§4.2、§4.4 的同一口径） */
+export function typesetCharWeight(character: string): number {
+  const code = character.codePointAt(0) ?? 0
+  const wide = WIDE_SCRIPT.test(character) || WIDE_RANGES.some(([from, to]) => code >= from && code <= to)
+  return wide ? TEXT_METRICS.cjkWeight : TEXT_METRICS.latinWeight
+}
+
 /** 按字计的排版字数（§4.2 文字分档与 §4.4 容量比较都用它） */
 export function typesetChars(text: RichText): number {
   let total = 0
   for (const block of text.blocks) {
     for (const run of block.runs) {
-      for (const character of run.text) {
-        const code = character.codePointAt(0) ?? 0
-        const wide = WIDE_SCRIPT.test(character) || WIDE_RANGES.some(([from, to]) => code >= from && code <= to)
-        total += wide ? TEXT_METRICS.cjkWeight : TEXT_METRICS.latinWeight
-      }
+      for (const character of run.text) total += typesetCharWeight(character)
     }
   }
   return total
@@ -68,4 +71,50 @@ export function estimateCapacity(frame: TextFrame): number {
   const rows = Math.floor(heightMm / (sizeMm * lineHeight))
   if (columns < 1 || rows < 1) return 0
   return Math.floor(columns * rows * TEXT_METRICS.packingFactor)
+}
+
+/**
+ * 按排版字数截断富文本（`clip` 档的渲染口径，总体设计稿 §4.3）。
+ * `maxChars` 是**含省略号**的总上限，按 `typesetChars` 的"字"计；
+ * 省略号本身按一个全角字预留，宁可早停一个字，也不让补上的省略号再溢出。
+ *
+ * 装得下就原样返回、不加省略号；截断点之后的段落整段丢弃，
+ * 已留下的片段保留粗体、斜体、对齐与软换行标记，结果仍是合法的落盘契约。
+ */
+export function truncateRichText(text: RichText, maxChars: number): RichText {
+  if (maxChars < 1) return { blocks: [] }
+  if (typesetChars(text) <= maxChars) return text
+
+  const budget = maxChars - TEXT_METRICS.cjkWeight
+  let used = 0
+  let cut = false
+  const blocks: TextBlock[] = []
+  for (const block of text.blocks) {
+    if (cut) break
+    const runs: TextRun[] = []
+    for (const run of block.runs) {
+      if (cut) break
+      let kept = ''
+      for (const character of run.text) {
+        const weight = typesetCharWeight(character)
+        if (used + weight > budget + 1e-9) {
+          cut = true
+          break
+        }
+        kept += character
+        used += weight
+      }
+      if (kept !== '') runs.push({ ...run, text: kept })
+    }
+    if (runs.length > 0) blocks.push(block.align === undefined ? { runs } : { align: block.align, runs })
+  }
+
+  const lastBlock = blocks.at(-1)
+  const lastRun = lastBlock?.runs.at(-1)
+  if (lastBlock === undefined || lastRun === undefined) {
+    // 上限只够省略号本身：仍要留出"这里被截断了"的信号，而不是静默消失
+    return { blocks: [{ runs: [{ text: '…' }] }] }
+  }
+  lastRun.text += '…'
+  return { blocks }
 }

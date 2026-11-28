@@ -165,6 +165,10 @@ export function renderRichText(container: HTMLElement, text: RichText): void {
  * 没有富文本结构的字段（项目名、副题、页码）也走同一套标记规则，
  * 不在版面里另写一份 `textContent` 拼装 —— 转义与段落只有一条路（AGENTS.md §2.2）。
  */
+export function plainTextRichText(value: string): RichText {
+  return value === '' ? { blocks: [] } : { blocks: [{ runs: [{ text: value }] }] }
+}
+
 export function plainTextHtml(value: string): string {
-  return richTextHtml({ blocks: value === '' ? [] : [{ runs: [{ text: value }] }] })
+  return richTextHtml(plainTextRichText(value))
 }

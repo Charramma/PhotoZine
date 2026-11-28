@@ -120,6 +120,13 @@ function validatePattern(pattern: Pattern, at: string, template: Template, issue
       message: 'promote 表示该照片独占长文页，只允许声明在 slotCount 为 1 的版式上（§4.3）'
     })
   }
+  if (order.at(-1) !== 'clip') {
+    // 链必须有明确的终点：没有 clip 就没有"省略号 + 警告 + 摘要"这条出口，超长文字会静默溢出
+    issues.push({
+      path: `${at}.overflow.steps`,
+      message: '降级链必须以 clip 收尾，否则超长文字会静默溢出（FR-LAYOUT-06）'
+    })
+  }
 
   if (order.includes('shrink')) {
     const sizes = pattern.texts

@@ -124,11 +124,15 @@ export const slotSchema = z.object({
 })
 export type SlotItem = z.infer<typeof slotSchema>
 
+/** 溢出降级链的实际落点（§4.3）：`none` 之外的值由排版写回，编辑器与导出摘要据此提示 */
+export const OVERFLOW_APPLIED = ['none', 'shrink', 'promote', 'clip'] as const
+export type OverflowApplied = (typeof OVERFLOW_APPLIED)[number]
+
 const pageTextCommon = {
   /** 版式内文字块的稳定标识，几何与样式由模板决定（D-08） */
   key: z.string().min(1),
   /** 溢出降级链的实际生效结果，由排版写回供界面与导出摘要读取（§4.3） */
-  overflowApplied: z.enum(['none', 'shrink', 'promote', 'clip']).optional(),
+  overflowApplied: z.enum(OVERFLOW_APPLIED).optional(),
   fontSizeUsed: z.number().positive().optional()
 }
 

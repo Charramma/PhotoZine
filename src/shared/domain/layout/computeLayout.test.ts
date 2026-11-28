@@ -148,11 +148,12 @@ describe('硬要求：文字分档与容量', () => {
       (page) => page.kind === 'auto' && page.texts.some((text) => text.kind === 'photo-description' && text.photoId === essayPhoto.id)
     )
     expect(essayPage?.kind === 'auto' ? essayPage.patternId : null).toBe('essay')
-    expect(plan.report.beyondShrinkTotal).toBe(0)
+    expect(plan.report.clippedTextTotal).toBe(0)
+    expect(plan.report.clippedPageCount).toBe(0)
   })
 
-  it('超出声明容量但要得出结果：needsShrink 记在报告里，供 T8 的降级链接手', () => {
-    // 项目名 40 字 > 封面标题块声明的 24 字，但仍能在 shrink 下限 4mm 下放下：
+  it('超出声明容量但缩字号放得下：报告记 shrink 与生效字号（§4.3）', () => {
+    // 项目名 40 字 > 封面标题块声明的 24 字；一级级缩到 7.5mm 才放得下
     // 这条同时验证 `meta` 绑定的文字块也参与判读（不只是照片描述）
     const photos = photosOf(2)
     const document = docWith(photos, [], {
@@ -160,11 +161,13 @@ describe('硬要求：文字分档与容量', () => {
     })
     const cover = layout(document).report.pages[0]
     expect(cover?.patternId).toBe('cover-full')
-    expect(cover?.texts.find((text) => text.key === 'title')?.needsShrink).toBe(true)
-    expect(cover?.texts.find((text) => text.key === 'title')?.beyondShrink).toBe(false)
+    const title = cover?.texts.find((text) => text.key === 'title')
+    expect(title?.applied).toBe('shrink')
+    expect(title?.fontSizeMm).toBeCloseTo(7.5, 10)
+    expect(layout(document).report.clippedTextTotal).toBe(0)
   })
 
-  it('缩到下限仍装不下时如实报告（禁止静默截断的前置条件）', () => {
+  it('缩到下限仍装不下时如实报告截断页（禁止静默截断的前置条件）', () => {
     const coverPhoto = makePhoto(0, { id: 'coccccccc-cccc-4ccc-8ccc-cccccccccccc', ...SQUARE })
     const longPhoto = makePhoto(1, {
       id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
@@ -172,8 +175,29 @@ describe('硬要求：文字分档与容量', () => {
       description: longDescription(2000)
     })
     const plan = layout(docWith([longPhoto, coverPhoto], [], { meta: { ...makeDocument().meta, coverPhotoId: coverPhoto.id } }))
-    expect(plan.report.beyondShrinkTotal).toBe(1)
+    expect(plan.report.clippedTextTotal).toBe(1)
+    expect(plan.report.clippedPageCount).toBe(1)
     expect(plan.report.pages.at(1)?.patternId).toBe('essay')
+  })
+
+  it('promote：单图页放不下时换成链指定的长文页，只带这一张照片', () => {
+    const coverPhoto = makePhoto(0, { id: 'coccccccc-cccc-4ccc-8ccc-cccccccccccc', ...SQUARE })
+    const essayPhoto = makePhoto(1, {
+      id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      ...PORTRAIT,
+      description: longDescription(600)
+    })
+    const outcome = autoLayoutDocument(
+      docWith([essayPhoto, coverPhoto], [], { meta: { ...makeDocument().meta, coverPhotoId: coverPhoto.id } }),
+      template,
+      () => 'page'
+    )
+    if (outcome === null) throw new Error('首次排版不该返回 null')
+    const promoted = outcome.document.pages.at(1)
+    expect(promoted?.patternId).toBe('essay')
+    expect(promoted?.slots.map((slot) => slot.photoId)).toEqual([essayPhoto.id])
+    expect(promoted?.texts.find((text) => text.key === 'body')).toMatchObject({ overflowApplied: 'promote' })
+    expect(outcome.report.clippedTextTotal).toBe(0)
   })
 })
 
@@ -303,6 +327,47 @@ describe('落成文档', () => {
     expect(sameLayout({ ...document, pages: asPages.slice(0, 1) }, plan.pages)).toBe(false)
     const swapped = asPages.map((page) => ({ ...page, slots: [...page.slots].reverse() }))
     expect(sameLayout({ ...document, pages: swapped }, plan.pages)).toBe(false)
+  })
+
+  it('clip 的生效字号写回文档，摘要与徽标据此取数（§4.3）', () => {
+    const coverPhoto = makePhoto(0, { id: 'coccccccc-cccc-4ccc-8ccc-cccccccccccc', ...SQUARE })
+    const longPhoto = makePhoto(1, {
+      id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      ...LANDSCAPE,
+      description: longDescription(2000)
+    })
+    const outcome = autoLayoutDocument(
+      docWith([longPhoto, coverPhoto], [], { meta: { ...makeDocument().meta, coverPhotoId: coverPhoto.id } }),
+      template,
+      () => 'p'
+    )
+    if (outcome === null) throw new Error('首次排版不该返回 null')
+    const page = outcome.document.pages.at(1)
+    expect(page?.texts.find((text) => text.kind === 'photo-description')).toMatchObject({
+      overflowApplied: 'clip',
+      fontSizeUsed: 3
+    })
+  })
+
+  it('描述变短后降级档位消失，等价判定不把旧字号当成"没变化"', () => {
+    const coverPhoto = makePhoto(0, { id: 'coccccccc-cccc-4ccc-8ccc-cccccccccccc', ...SQUARE })
+    const longPhoto = makePhoto(1, {
+      id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      ...LANDSCAPE,
+      description: longDescription(2000)
+    })
+    const outcome = autoLayoutDocument(
+      docWith([longPhoto, coverPhoto], [], { meta: { ...makeDocument().meta, coverPhotoId: coverPhoto.id } }),
+      template,
+      () => 'p'
+    )
+    if (outcome === null) throw new Error('首次排版不该返回 null')
+    const shortened = {
+      ...outcome.document,
+      photos: outcome.document.photos.map((photo) => (photo.id === longPhoto.id ? { ...photo, description: longDescription(100) } : photo))
+    }
+    expect(sameLayout(shortened, computeLayout(shortened, template).pages)).toBe(false)
+    expect(autoLayoutDocument(shortened, template, () => 'p2')).not.toBeNull()
   })
 
   it('排完再排一次，页数与取图序列稳定', () => {

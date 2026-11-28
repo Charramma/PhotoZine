@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { TEXT_METRICS } from '@shared/domain/constants'
-import { estimateCapacity, typesetChars } from './capacity'
+import { estimateCapacity, truncateRichText, typesetChars } from './capacity'
 import { richTextSchema, type RichText } from './schema'
 
 /** 排版度量（总体设计稿 §4.2 按字计、§4.4 容量公式）：只测这两条口径，不测实现细节 */
@@ -90,5 +90,59 @@ describe('estimateCapacity', () => {
   it('非有限数值返回 0，不把 Infinity 当容量', () => {
     expect(estimateCapacity({ ...frame, widthMm: Number.POSITIVE_INFINITY })).toBe(0)
     expect(estimateCapacity({ ...frame, sizeMm: Number.NaN })).toBe(0)
+  })
+})
+
+describe('truncateRichText', () => {
+  it('装得下就原样返回，不加省略号', () => {
+    const text = rich('海边的清晨')
+    expect(truncateRichText(text, 5)).toBe(text)
+    expect(truncateRichText(text, 99)).toBe(text)
+  })
+
+  it('按排版字数截断，省略号占上限里的最后一个字', () => {
+    expect(truncateRichText(rich('海边的清晨'), 3)).toEqual({ blocks: [{ runs: [{ text: '海边…' }] }] })
+  })
+
+  it('拉丁字符按折算系数占位', () => {
+    // 6 个拉丁字母 = 3.3 字 > 3；省略号预留一个字后只能留 3 个字母（1.65 字）
+    expect(truncateRichText(rich('abcdef'), 3)).toEqual({ blocks: [{ runs: [{ text: 'abc…' }] }] })
+  })
+
+  it('截断点之后的段落整段丢弃，段落对齐保留', () => {
+    const text: RichText = {
+      blocks: [{ runs: [{ text: '海边' }] }, { align: 'center', runs: [{ text: '清晨的风' }] }]
+    }
+    expect(truncateRichText(text, 4)).toEqual({
+      blocks: [{ runs: [{ text: '海边' }] }, { align: 'center', runs: [{ text: '清…' }] }]
+    })
+  })
+
+  it('保留已留下片段的粗体、斜体与软换行标记', () => {
+    const text: RichText = {
+      blocks: [{ align: 'right', runs: [{ text: '海边', bold: true }, { text: '清晨的风', italic: true }] }]
+    }
+    expect(truncateRichText(text, 4)).toEqual({
+      blocks: [{ align: 'right', runs: [{ text: '海边', bold: true }, { text: '清…', italic: true }] }]
+    })
+  })
+
+  it('被整段丢掉的软换行不会留在结果里', () => {
+    const text: RichText = { blocks: [{ runs: [{ text: '海' }, { text: '边清', breakBefore: true }] }] }
+    expect(truncateRichText(text, 2)).toEqual({ blocks: [{ runs: [{ text: '海…' }] }] })
+  })
+
+  it('上限不足一个字时给一个纯省略号，没有上限则返回空契约', () => {
+    expect(truncateRichText(rich('海边的清晨'), 1)).toEqual({ blocks: [{ runs: [{ text: '…' }] }] })
+    expect(truncateRichText(rich('海边的清晨'), 0)).toEqual({ blocks: [] })
+  })
+
+  it('截断结果仍是合法的落盘契约', () => {
+    const text: RichText = {
+      blocks: [{ runs: [{ text: 'abc', bold: true }] }, { runs: [{ text: '清晨的风', italic: true }] }]
+    }
+    for (const maxChars of [1, 2, 3, 4, 5]) {
+      expect(() => richTextSchema.parse(truncateRichText(text, maxChars))).not.toThrow()
+    }
   })
 })

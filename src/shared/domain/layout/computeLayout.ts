@@ -1,7 +1,8 @@
 import { DEFAULT_FOCUS, PAGE_SIZES, type PageSizeKey } from '../constants'
-import { estimateCapacity, typesetChars } from '../project/capacity'
-import type { PageItem, PageText, PhotoItem, ProjectDocument, SlotItem } from '../project/schema'
+import { typesetChars } from '../project/capacity'
+import type { OverflowApplied, PageItem, PageText, PhotoItem, ProjectDocument, SlotItem } from '../project/schema'
 import { photoOrientation, textTier, type Pattern, type Template, type TextSpec, type TextTier } from '../template/schema'
+import { resolveOverflow } from './overflow'
 
 /**
  * 自动排版（总体设计稿 §4.2、需求 FR-LAYOUT-02）。纯函数、无界面、无 IO。
@@ -10,11 +11,11 @@ import { photoOrientation, textTier, type Pattern, type Template, type TextSpec,
  * - **连续前缀**：每页只取剩余序列开头的一张到几张照片，页与页之间因此不可能乱序（硬要求 1）。
  * - **锁定页是分水岭**：锁定的页原样保留，并按"它用的最靠前那张照片在原序列里的位置"把剩余照片
  *   分桶，各桶独立排版（硬要求 7、§4.2.3）。
- * - **打分只在模板声明的权重里做**（§4.2.2）：空槽、朝向不匹配、长宽比不匹配、缩到下限仍装不下，
+ * - **打分只在模板声明的权重里做**（§4.2.2）：空槽、朝向不匹配、长宽比不匹配、`clip` 截断，
  *   以及"一次消化更多照片"与"重点照片进照片占比更大的页"两个收益项。代码里不出现第二个数值来源。
  *
- * 分档（§4.2.1）是**结果的描述**而不是打分的输入：真正约束版式的是文字块容量；
- * 档位与"要不要缩、缩到下限够不够"一起进报告，供界面提示与 T8 的降级链接手。
+ * 降级链（§4.3）在判读一层落地：到 `promote` 的页换成链指定的长文版式、只带这一张照片；
+ * 实际档位与生效字号写回文档（`overflowApplied` / `fontSizeUsed`），再进报告供界面与导出摘要读取。
  */
 
 /** 规划出来的一页：锁定页原样带着它的 `PageItem` 回来，自动页只给内容 */
@@ -27,10 +28,10 @@ export interface LayoutTextReport {
   /** 这块文字对应的那张照片（`meta` 类文字块为 null） */
   photoId: string | null
   tier: TextTier
-  /** 超出模板声明容量，需要走 shrink */
-  needsShrink: boolean
-  /** 缩到 `overflow.minSizeMm` 仍装不下，降级链会走到 promote 或 clip（T8） */
-  beyondShrink: boolean
+  /** 降级链实际停在哪一步（§4.3）；`none` 表示默认字号就放得下 */
+  applied: OverflowApplied
+  /** 实际使用的字号（mm）；`none` 时等于样式字号 */
+  fontSizeMm: number
 }
 
 export interface LayoutPageReport {
@@ -50,7 +51,10 @@ export interface LayoutReport {
   unplacedPhotoIds: string[]
   lockedPreserved: number
   emptySlotTotal: number
-  beyondShrinkTotal: number
+  /** 走到 `clip` 的文字块数：导出摘要按块列，避免把"一页截两处"漏成一处 */
+  clippedTextTotal: number
+  /** 含截断文字的页数：导出摘要的"截断页数"与编辑器警告都读它 */
+  clippedPageCount: number
 }
 
 export interface LayoutPlan {
@@ -72,47 +76,73 @@ function charsOf(spec: TextSpec, document: ProjectDocument, photo: PhotoItem | n
   return photo === null ? 0 : typesetChars(photo.description)
 }
 
-function judgeTexts(pattern: Pattern, photos: readonly (PhotoItem | null)[], template: Template, document: ProjectDocument): LayoutTextReport[] {
-  return pattern.texts.map((spec) => {
+/** 判读结果按文字块 `key` 索引：模板校验禁止同页重复 key，查找不会歧义 */
+interface Judged {
+  reports: LayoutTextReport[]
+  /** 任一块要求 promote 时报出落点版式 id（单图页才有这一步） */
+  promoteTo: string | null
+}
+
+function judgeTexts(
+  pattern: Pattern,
+  photos: readonly (PhotoItem | null)[],
+  template: Template,
+  document: ProjectDocument,
+  patterns: readonly Pattern[]
+): Judged {
+  const reports: LayoutTextReport[] = []
+  let promoteTo: string | null = null
+  for (const spec of pattern.texts) {
+    const style = template.styles[spec.styleRef]
+    // 模板注册表已保证 `styleRef` 可解析（`domain/template/validate.ts`），这里只为满足类型系统
+    if (style === undefined) continue
     const photo = spec.binding.kind === 'photo-description' ? (photos[spec.binding.slotIndex] ?? null) : null
     const chars = charsOf(spec, document, photo)
-    const style = template.styles[spec.styleRef]
-    // 缩到下限还能装多少字：按 §4.4 公式现算（`capacity` 只声明了默认字号下的量）
-    const shrinkCapacity =
-      style === undefined
-        ? spec.capacity
-        : estimateCapacity({
-            widthMm: spec.rect.w,
-            heightMm: spec.rect.h,
-            sizeMm: pattern.overflow.minSizeMm,
-            lineHeight: style.lineHeight,
-            letterSpacingMm: style.letterSpacingMm
-          })
-    return {
+    const resolution = resolveOverflow({ pattern, spec, style, chars, patterns, styles: template.styles })
+    reports.push({
       key: spec.key,
       photoId: photo?.id ?? null,
       tier: textTier(chars, template.rules.tiers),
-      needsShrink: chars > spec.capacity,
-      beyondShrink: chars > Math.max(spec.capacity, shrinkCapacity)
-    }
-  })
+      applied: resolution.applied,
+      fontSizeMm: resolution.fontSizeMm
+    })
+    promoteTo ??= resolution.promotedTo
+  }
+  return { reports, promoteTo }
 }
 
 /** 判读结果落成文档侧的槽位与文字块：绑不到照片的文字块不进文档（I-03 的反面，不留悬空引用） */
-function assemble(pattern: Pattern, photos: readonly (PhotoItem | null)[]): Omit<PlannedPage & { kind: 'auto' }, 'kind'> {
+function assemble(
+  pattern: Pattern,
+  photos: readonly (PhotoItem | null)[],
+  reports: readonly LayoutTextReport[],
+  template: Template
+): Omit<PlannedPage & { kind: 'auto' }, 'kind'> {
   const slots: SlotItem[] = pattern.slots.map((_, index) => {
     const photo = photos[index]
     return photo == null ? emptySlot() : { photoId: photo.id, focus: { x: DEFAULT_FOCUS, y: DEFAULT_FOCUS } }
   })
+  const byKey = new Map(reports.map((report) => [report.key, report]))
   const texts: PageText[] = []
   pattern.texts.forEach((spec) => {
+    const report = byKey.get(spec.key)
+    const style = template.styles[spec.styleRef]
+    // 档位回写：只有真的降过级才落字段，默认字号下放得下就保持缺省（§3 空值约定）
+    const overflow =
+      report === undefined || report.applied === 'none'
+        ? {}
+        : {
+            overflowApplied: report.applied,
+            // 字号没变（例如 promote 到同字号的长文页）就不重复落一份
+            ...(style !== undefined && report.fontSizeMm !== style.sizeMm ? { fontSizeUsed: report.fontSizeMm } : {})
+          }
     if (spec.binding.kind === 'meta') {
-      texts.push({ key: spec.key, kind: 'meta', metaField: spec.binding.metaField })
+      texts.push({ key: spec.key, kind: 'meta', metaField: spec.binding.metaField, ...overflow })
       return
     }
     const photo = photos[spec.binding.slotIndex]
     if (photo == null) return
-    texts.push({ key: spec.key, kind: 'photo-description', photoId: photo.id })
+    texts.push({ key: spec.key, kind: 'photo-description', photoId: photo.id, ...overflow })
   })
   return { patternId: pattern.id, slots, texts }
 }
@@ -129,15 +159,23 @@ interface Candidate {
   photos: (PhotoItem | null)[]
   filled: PhotoItem[]
   judged: LayoutTextReport[]
+  /** 降级链要求的 promote 落点；null 表示这一页不需要换版式 */
+  promoteTo: string | null
   score: number
 }
 
 /** 一个候选版式对"接下来这几张"的打分（§4.2.2） */
-function evaluate(pattern: Pattern, run: readonly PhotoItem[], template: Template, document: ProjectDocument): Candidate {
+function evaluate(
+  pattern: Pattern,
+  run: readonly PhotoItem[],
+  template: Template,
+  document: ProjectDocument,
+  patterns: readonly Pattern[]
+): Candidate {
   const photos: (PhotoItem | null)[] = pattern.slots.map((_, index) => run[index] ?? null)
   const filled = photos.filter((photo): photo is PhotoItem => photo !== null)
   const weights = template.rules.weights
-  const judged = judgeTexts(pattern, photos, template, document)
+  const judged = judgeTexts(pattern, photos, template, document, patterns)
 
   let score = weights.absorbGain * filled.length - weights.emptySlot * (pattern.slotCount - filled.length)
 
@@ -152,15 +190,16 @@ function evaluate(pattern: Pattern, run: readonly PhotoItem[], template: Templat
     }
   })
 
-  if (judged.some((text) => text.beyondShrink)) score -= weights.textOverflow
+  // 只有真的截断才罚：promote 是链内的合法出路，代价已经由"少消化照片"体现（absorbGain）
+  if (judged.reports.some((text) => text.applied === 'clip')) score -= weights.textOverflow
   if (filled.some((photo) => photo.starred === true)) score += weights.starredEmphasis * photoCoverage(pattern, pattern.pageSize)
 
-  return { pattern, photos, filled, judged, score }
+  return { pattern, photos, filled, judged: judged.reports, promoteTo: judged.promoteTo, score }
 }
 
-function layOutPage(candidate: Candidate): Laid {
+function layOutPage(candidate: Candidate, template: Template): Laid {
   return {
-    plan: { kind: 'auto', ...assemble(candidate.pattern, candidate.photos) },
+    plan: { kind: 'auto', ...assemble(candidate.pattern, candidate.photos, candidate.judged, template) },
     judged: {
       patternId: candidate.pattern.id,
       photoIds: candidate.photos.map((photo) => photo?.id ?? null),
@@ -170,6 +209,22 @@ function layOutPage(candidate: Candidate): Laid {
   }
 }
 
+/**
+ * promote 落地的重排：换成链指定的长文版式、只带这一张照片。
+ * 目标页自己的判定若仍是 clip，就保留 clip（导出摘要要数得到截断页）；
+ * 其余情况记 promote —— 它是这一页实际走的那一步。
+ */
+function promotePage(candidate: Candidate, patterns: readonly Pattern[], template: Template, document: ProjectDocument): Laid {
+  const photo = candidate.filled[0]
+  const target = patterns.find((pattern) => pattern.id === candidate.promoteTo)
+  if (photo === undefined || target === undefined) return layOutPage(candidate, template)
+  const promoted = evaluate(target, [photo], template, document, patterns)
+  const judged = promoted.judged.map((text) =>
+    text.photoId === photo.id && text.applied !== 'clip' ? { ...text, applied: 'promote' as const } : text
+  )
+  return layOutPage({ ...promoted, judged, promoteTo: null }, template)
+}
+
 /** 桶内贪心：每轮取当前最优版式，直到这个桶清空；同分取模板里先声明的那个，结果因此可复现 */
 function planBucket(bucket: readonly PhotoItem[], patterns: readonly Pattern[], template: Template, document: ProjectDocument): Laid[] {
   const pages: Laid[] = []
@@ -177,27 +232,34 @@ function planBucket(bucket: readonly PhotoItem[], patterns: readonly Pattern[], 
   while (offset < bucket.length) {
     let best: Candidate | null = null
     for (const pattern of patterns) {
-      const candidate = evaluate(pattern, bucket.slice(offset), template, document)
+      const candidate = evaluate(pattern, bucket.slice(offset), template, document, patterns)
       if (candidate.filled.length === 0) continue
       if (best === null || candidate.score > best.score) best = candidate
     }
     if (best === null) break
-    pages.push(layOutPage(best))
+    pages.push(best.promoteTo === null ? layOutPage(best, template) : promotePage(best, patterns, template, document))
     offset += best.filled.length
   }
   return pages
 }
 
 /** 封面页：版式恒取模板里第一个匹配当前尺寸的 `role: cover`（§4.2.4），不参与打分 */
-function planCover(pattern: Pattern, coverPhoto: PhotoItem, template: Template, document: ProjectDocument): Laid {
+function planCover(
+  pattern: Pattern,
+  coverPhoto: PhotoItem,
+  template: Template,
+  document: ProjectDocument,
+  patterns: readonly Pattern[]
+): Laid {
   const photos: (PhotoItem | null)[] = pattern.slots.map((_, index) => (index === 0 ? coverPhoto : null))
+  const judged = judgeTexts(pattern, photos, template, document, patterns)
   return {
-    plan: { kind: 'auto', ...assemble(pattern, photos) },
+    plan: { kind: 'auto', ...assemble(pattern, photos, judged.reports, template) },
     judged: {
       patternId: pattern.id,
       photoIds: photos.map((photo) => photo?.id ?? null),
       locked: false,
-      texts: judgeTexts(pattern, photos, template, document)
+      texts: judged.reports
     }
   }
 }
@@ -251,7 +313,8 @@ export function computeLayout(document: ProjectDocument, template: Template): La
         unplacedPhotoIds: photos.map((photo) => photo.id).filter((id) => !usedByLocked.has(id)),
         lockedPreserved: lockedPages.length,
         emptySlotTotal: 0,
-        beyondShrinkTotal: 0
+        clippedTextTotal: 0,
+        clippedPageCount: 0
       }
     }
   }
@@ -260,7 +323,7 @@ export function computeLayout(document: ProjectDocument, template: Template): La
   const coverCandidate = document.meta.coverPhotoId ?? (photos[0]?.id ?? null)
   const coverPhoto =
     coverCandidate !== null && !usedByLocked.has(coverCandidate) ? photos.find((photo) => photo.id === coverCandidate) ?? null : null
-  const cover = coverPhoto !== null && coverPattern !== undefined ? planCover(coverPattern, coverPhoto, template, document) : null
+  const cover = coverPhoto !== null && coverPattern !== undefined ? planCover(coverPattern, coverPhoto, template, document, patterns) : null
 
   // 从池子里扣掉的是"封面页真的用了的那几张"，而不是"那张候选封面图"：
   // 没有封面版式时它照样参与正文排版，不会凭空少一张
@@ -291,15 +354,18 @@ export function computeLayout(document: ProjectDocument, template: Template): La
       (sum, page) => sum + (page.kind === 'auto' ? page.slots : page.page.slots).filter((slot) => slot.photoId === null).length,
       0
     ),
-    beyondShrinkTotal: laid.reduce((sum, page) => sum + page.judged.texts.filter((text) => text.beyondShrink).length, 0)
+    clippedTextTotal: laid.reduce((sum, page) => sum + page.judged.texts.filter((text) => text.applied === 'clip').length, 0),
+    clippedPageCount: laid.filter((page) => page.judged.texts.some((text) => text.applied === 'clip')).length
   }
 
   return { pages, report }
 }
 
-/** 结构等价判定：忽略页 id（每次重排都会换新 id），只比版式、槽位取图与文字块绑定 */
+/** 结构等价判定：忽略页 id（每次重排都会换新 id），只比版式、槽位取图与文字块绑定（含降级档位） */
 function sameText(left: PageText, right: PageText | undefined): boolean {
   if (right === undefined || left.key !== right.key || left.kind !== right.kind) return false
+  if ((left.overflowApplied ?? 'none') !== (right.overflowApplied ?? 'none')) return false
+  if (left.fontSizeUsed !== right.fontSizeUsed) return false
   if (left.kind === 'meta') return right.kind === 'meta' && left.metaField === right.metaField
   return right.kind === 'photo-description' && left.photoId === right.photoId
 }

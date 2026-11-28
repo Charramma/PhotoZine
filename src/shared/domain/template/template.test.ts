@@ -299,6 +299,15 @@ describe('validateTemplate 拒绝项', () => {
     )
   })
 
+  it('降级链必须以 clip 收尾：没有终点就会静默溢出（FR-LAYOUT-06）', () => {
+    expect(pathsOf(fork((t) => (need(t.patterns[1]).overflow.steps = ['shrink'])))).toContain(
+      'patterns[1].overflow.steps'
+    )
+    expect(pathsOf(fork((t) => (need(t.patterns[1]).overflow.steps = ['shrink', 'promote'])))).toContain(
+      'patterns[1].overflow.steps'
+    )
+  })
+
   it('shrink 下限必须低于本版式的最小字号，否则一步也缩不动', () => {
     expect(pathsOf(fork((t) => (need(t.patterns[1]).overflow.minSizeMm = 4.5)))).toContain(
       'patterns[1].overflow.minSizeMm'
