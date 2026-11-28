@@ -16,6 +16,8 @@ import {
 } from '@shared/domain/project/schema'
 import { userReason } from '@shared/domain/userError'
 import { sanitizeNameSegment } from '@shared/fs/relativePath'
+import { recordDiagnostic } from '../diagnostics'
+import { trashOrphanPhotos } from './projectDelete'
 import { ensureProjectSkeleton, sweepProjectScratch } from './projectLayout'
 import {
   acquireProjectLock,
@@ -282,6 +284,16 @@ export function requireWriteAccess(root: string): WriteAccess {
   return { kind: 'granted', root: session.root }
 }
 
+/** 已经打开的项目根（只读会话也算）：缓存统计等只读操作据此拒绝任意路径 */
+export function lookupProjectRoot(root: string): string | null {
+  return sessions.get(rootKey(root))?.root ?? null
+}
+
+/** 本窗口是否正持有这个项目的会话：删除项目前必须为 false */
+export function isProjectOpen(root: string): boolean {
+  return sessions.has(rootKey(root))
+}
+
 /** 项目文件的唯一写入口，其他模块不得自行写 `project.json`（AGENTS.md §5.4） */
 export async function saveProject(root: string, document: ProjectDocument): Promise<SaveOutcome> {  const session = sessions.get(rootKey(root))
   if (session === undefined) return { kind: 'not-open' }
@@ -332,12 +344,20 @@ async function writeAndSync(file: string, text: string): Promise<void> {
   }
 }
 
-/** 关闭项目：排干写队列后释放锁，锁被别人接管时不动别人的文件 */
+/** 关闭项目：排干写队列后回收已移除照片的文件，再释放锁；锁被别人接管时不动别人的文件 */
 export async function closeProject(root: string): Promise<void> {
   const key = rootKey(root)
   const session = sessions.get(key)
   if (session === undefined) return
   await session.queue.catch(() => undefined)
+  // 文档此时已是最新落盘版本：photos/ 里没有引用的名字才算真正的"已移除"（FR-PHOTO-03）。
+  // 只读会话绝不回收：文件归另一个持有锁的实例管，删它的数据就是数据损坏（D-12）。
+  if (session.readOnlyReason === null) {
+    const sweep = await trashOrphanPhotos(session.root).catch(() => null)
+    if (sweep !== null && sweep.trashed + sweep.failed > 0) {
+      recordDiagnostic('info', '回收已移除照片的文件', { files: sweep.trashed, failed: sweep.failed })
+    }
+  }
   session.stopHeartbeat?.()
   if (session.lock !== null) await releaseProjectLock(session.lock)
   sessions.delete(key)

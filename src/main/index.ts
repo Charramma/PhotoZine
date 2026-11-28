@@ -1,10 +1,15 @@
 import { app, shell } from 'electron'
 import { PZFILE_ROOT_APP, PZFILE_SCHEME } from '@shared/domain/constants'
+import { recordDiagnostic, recordFailure } from './diagnostics'
 import { grantPzfileRoot, registerPzfileScheme, setupPzfileProtocol } from './fs/pzfile'
 import { registerIpcHandlers } from './ipc'
 import { setupApplicationMenu } from './menu'
 import { initTemplateRegistry } from './templates/registry'
 import { createEditorWindow, getEditorWindow } from './windows'
+
+// 主进程的兜底（AGENTS.md §3.10）：记录后继续运行，不让一次未捕获异常静默带走应用
+process.on('uncaughtException', (error) => recordFailure('主进程未捕获异常', error))
+process.on('unhandledRejection', (reason) => recordFailure('主进程未处理的异步异常', reason))
 
 // 特权协议声明必须在 app ready 之前完成
 registerPzfileScheme()
@@ -22,6 +27,14 @@ async function bootstrap(): Promise<void> {
   if (process.platform === 'win32') {
     app.setAppUserModelId('com.photozine.desktop')
   }
+  recordDiagnostic('info', '应用启动', { version: app.getVersion(), packaged: app.isPackaged })
+  app.on('child-process-gone', (_event, details) => {
+    recordDiagnostic('error', '子进程退出', {
+      type: details.type,
+      reason: details.reason,
+      exitCode: details.exitCode
+    })
+  })
 
   // 开发期只授权应用自身目录，用于验证协议与越界拦截；项目根由打开项目的流程在持有项目锁后授权
   grantPzfileRoot(PZFILE_ROOT_APP, app.getAppPath())
@@ -50,6 +63,10 @@ async function bootstrap(): Promise<void> {
 
     contents.on('will-navigate', (event, url) => {
       if (!isLocalContent(url)) event.preventDefault()
+    })
+
+    contents.on('render-process-gone', (_event, details) => {
+      recordDiagnostic('error', '渲染进程退出', { reason: details.reason, exitCode: details.exitCode })
     })
   })
 

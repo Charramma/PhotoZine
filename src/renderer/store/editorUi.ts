@@ -27,6 +27,12 @@ interface EditorUiStore {
   requestExport(): void
   createProjectRequest: number
   requestCreateProject(): void
+  /** 缓存清空后的取图纪元：缩略图与预览据此重新请求并换查询串（FR-PHOTO-06） */
+  cacheEpoch: number
+  bumpCacheEpoch(): void
+  /** `Delete` 与行内按钮共用同一个确认框：列表消费这个意图后弹确认（FR-PHOTO-03） */
+  removePhotoRequest: number
+  requestRemovePhoto(): void
 }
 
 export const useEditorUi = create<EditorUiStore>((set, get) => ({
@@ -43,5 +49,11 @@ export const useEditorUi = create<EditorUiStore>((set, get) => ({
   requestExport: () => set({ exportRequest: get().exportRequest + 1 }),
 
   createProjectRequest: 0,
-  requestCreateProject: () => set({ createProjectRequest: get().createProjectRequest + 1 })
+  requestCreateProject: () => set({ createProjectRequest: get().createProjectRequest + 1 }),
+
+  cacheEpoch: 0,
+  bumpCacheEpoch: () => set({ cacheEpoch: get().cacheEpoch + 1 }),
+
+  removePhotoRequest: 0,
+  requestRemovePhoto: () => set({ removePhotoRequest: get().removePhotoRequest + 1 })
 }))

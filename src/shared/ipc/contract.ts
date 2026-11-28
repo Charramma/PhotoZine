@@ -85,6 +85,40 @@ export const createProjectOutcomeSchema = z.discriminatedUnion('kind', [
 ])
 export type CreateProjectOutcome = z.infer<typeof createProjectOutcomeSchema>
 
+/** 删除项目（FR-PROJ-05）：输入名必须与项目名一致，默认回收站，永久删除需界面二次确认 */
+export const deleteProjectInputSchema = z.object({
+  root: z.string().min(1),
+  name: projectNameSchema,
+  permanent: z.boolean()
+})
+export type DeleteProjectInput = z.infer<typeof deleteProjectInputSchema>
+
+export const deleteProjectOutcomeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('deleted'), permanent: z.boolean() }),
+  z.object({ kind: z.literal('refused'), reason: z.string() }),
+  z.object({ kind: z.literal('failed'), reason: z.string() })
+])
+export type DeleteProjectOutcome = z.infer<typeof deleteProjectOutcomeSchema>
+
+/** 项目占用（FR-SET-02、FR-PROJ-05）：缓存与整项目两个口径，设置页与删除确认各取所需 */
+export const projectUsageSchema = z.object({
+  cacheBytes: z.int().min(0),
+  cacheFiles: z.int().min(0),
+  totalBytes: z.int().min(0),
+  totalFiles: z.int().min(0)
+})
+export type ProjectUsage = z.infer<typeof projectUsageSchema>
+
+export const cacheClearOutcomeSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('cleared'),
+    clearedBytes: z.int().min(0),
+    clearedFiles: z.int().min(0)
+  }),
+  z.object({ kind: z.literal('refused'), reason: z.string() })
+])
+export type CacheClearOutcome = z.infer<typeof cacheClearOutcomeSchema>
+
 /* ---------------------------------- 导入 ---------------------------------- */
 
 /** 命中重复哈希时的处置：`ask` 让界面先问用户，`skip` 丢弃，`keep` 照旧导入 */
@@ -177,15 +211,15 @@ export type PrintSnapshot = z.infer<typeof printSnapshotSchema>
 export const previewFailureSchema = z.object({ photoId: z.uuid(), reason: z.string() })
 export type PreviewFailure = z.infer<typeof previewFailureSchema>
 
-/** 预览档补齐的输入：只给"哪几张、文件名是什么"，路径拼法留在主进程（AGENTS.md §5.3） */
-export const previewEnsureInputSchema = z.object({
+/** 派生档（缩略图/预览）补齐的输入：只给"哪几张、文件名是什么"，路径拼法留在主进程（AGENTS.md §5.3） */
+export const derivedEnsureInputSchema = z.object({
   requestId: z.uuid(),
   root: z.string().min(1),
   photos: z.array(z.object({ id: z.uuid(), fileName: z.string().min(1) }))
 })
-export type PreviewEnsureInput = z.infer<typeof previewEnsureInputSchema>
+export type DerivedEnsureInput = z.infer<typeof derivedEnsureInputSchema>
 
-export const previewEnsureResultSchema = z.discriminatedUnion('kind', [
+export const derivedEnsureResultSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('done'),
     generated: z.number().int().min(0),
@@ -195,11 +229,28 @@ export const previewEnsureResultSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('cancelled') }),
   z.object({ kind: z.literal('refused'), reason: z.string() })
 ])
-export type PreviewEnsureResult = z.infer<typeof previewEnsureResultSchema>
+export type DerivedEnsureResult = z.infer<typeof derivedEnsureResultSchema>
 
 /** 应用菜单里由界面负责执行的命令：菜单只发意图，具体流程仍归各面板自己 */
 export const menuCommandSchema = z.enum(['open-project', 'import-photos', 'close-project'])
 export type MenuCommand = z.infer<typeof menuCommandSchema>
+
+/* --------------------------------- 诊断 ---------------------------------- */
+
+/** 渲染进程上报告只允许三种级别与短消息，避免把整段文本塞进诊断包 */
+export const diagnosticReportInputSchema = z.object({
+  level: z.enum(['info', 'warn', 'error']),
+  message: z.string().min(1).max(2000),
+  context: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional()
+})
+export type DiagnosticReportInput = z.infer<typeof diagnosticReportInputSchema>
+
+export const diagnosticExportOutcomeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('exported'), path: z.string() }),
+  z.object({ kind: z.literal('cancelled') }),
+  z.object({ kind: z.literal('failed'), reason: z.string() })
+])
+export type DiagnosticExportOutcome = z.infer<typeof diagnosticExportOutcomeSchema>
 
 /* ---------------------------------- 导出 ---------------------------------- */
 
@@ -302,15 +353,38 @@ export const invokeContract = {
     input: createProjectInputSchema,
     output: createProjectOutcomeSchema
   },
+  /** 删除项目：调用方必须先关闭项目；主进程仍会再验一次锁与输入名 */
+  'project:delete': {
+    input: deleteProjectInputSchema,
+    output: deleteProjectOutcomeSchema
+  },
+  /** 缓存占用与清理（FR-SET-02、FR-PHOTO-06）：清理后界面触发缩略图/预览重建 */
+  'cache:stats': {
+    input: z.object({ root: z.string().min(1) }),
+    output: projectUsageSchema
+  },
+  'cache:clear': {
+    input: z.object({ root: z.string().min(1) }),
+    output: cacheClearOutcomeSchema
+  },
   /**
    * 预览档按需补齐（总体设计稿 §5、FR-PREVIEW-01）：已有的跳过、缺的从原图生成。
    * 目录与缓存管理归主进程，界面只说"这文书里有哪些照片"。
    */
   'preview:ensure': {
-    input: previewEnsureInputSchema,
-    output: previewEnsureResultSchema
+    input: derivedEnsureInputSchema,
+    output: derivedEnsureResultSchema
   },
   'preview:cancel': {
+    input: z.object({ requestId: z.uuid() }),
+    output: z.object({ cancelled: z.boolean() })
+  },
+  /** 缩略图补齐（T4-CACHE）：与预览档共用同一条管线，只是档位不同 */
+  'thumb:ensure': {
+    input: derivedEnsureInputSchema,
+    output: derivedEnsureResultSchema
+  },
+  'thumb:cancel': {
     input: z.object({ requestId: z.uuid() }),
     output: z.object({ cancelled: z.boolean() })
   },
@@ -352,6 +426,16 @@ export const invokeContract = {
   'template:get': {
     input: z.object({ id: z.string().min(1) }),
     output: z.object({ template: templateSchema.nullable() })
+  },
+  /** 渲染进程的异常/关键操作上报（FR-EDIT-04）；只进内存环形缓冲，不自动写盘 */
+  'diag:report': {
+    input: diagnosticReportInputSchema,
+    output: z.void()
+  },
+  /** 用户显式导出诊断包：主进程弹保存框并写文本，返回实际落盘位置 */
+  'diag:export': {
+    input: z.void(),
+    output: diagnosticExportOutcomeSchema
   }
 } as const
 
@@ -370,9 +454,10 @@ export const eventContract = {
   }),
   /** 导入进度走事件流，界面侧禁止轮询（AGENTS.md §3.4） */
   'photo:import-progress': photoImportProgressSchema,
-  /** 预览档补齐的进度同样走事件流 */
-  'preview:progress': z.object({
+  /** 缩略图/预览档补齐的进度走同一条事件流，靠 `tier` 区分 */
+  'derived:progress': z.object({
     requestId: z.uuid(),
+    tier: z.enum(['thumb', 'preview']),
     total: z.number().int().min(0),
     done: z.number().int().min(0),
     currentFile: z.string()

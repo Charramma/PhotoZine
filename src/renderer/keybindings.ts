@@ -111,7 +111,13 @@ export const APP_KEY_BINDINGS: readonly KeyBinding[] = [
     run: () => useEditorUi.getState().requestPreviewZoom(-1)
   },
 
-  // 列表内的顺序调整（FR-ORDER-01）
+  // 列表内的顺序调整（FR-ORDER-01）与移除（FR-PHOTO-03）；删除前由列表弹确认框
   { id: 'photo-move-up', keys: 'Alt+ArrowUp', enabled: photoMoveEnabled, run: () => moveSelectedPhoto(-1) },
-  { id: 'photo-move-down', keys: 'Alt+ArrowDown', enabled: photoMoveEnabled, run: () => moveSelectedPhoto(1) }
+  { id: 'photo-move-down', keys: 'Alt+ArrowDown', enabled: photoMoveEnabled, run: () => moveSelectedPhoto(1) },
+  {
+    id: 'remove-photo',
+    keys: 'Delete',
+    enabled: () => writable() && useEditorUi.getState().selectedPhotoId !== null,
+    run: () => useEditorUi.getState().requestRemovePhoto()
+  }
 ]

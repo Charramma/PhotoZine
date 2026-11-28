@@ -11,9 +11,11 @@ import {
   type InvokeOutput
 } from '@shared/ipc/contract'
 import { cancelPhotoImport, runPhotoImport } from './image/importJobs'
-import { cancelPreviewEnsure, runPreviewEnsure } from './image/previewJobs'
+import { cancelDerivedEnsure, runDerivedEnsure } from './image/derivedJobs'
 import { cancelExport, defaultExportTarget, revealLastExport, runExport } from './export/exportPdf'
-import { closeProject, createProject, openProject, saveProject } from './fs/projectStore'
+import { closeProject, createProject, isProjectOpen, lookupProjectRoot, openProject, requireWriteAccess, saveProject } from './fs/projectStore'
+import { clearProjectCache, measureProject } from './fs/projectCache'
+import { deleteProject } from './fs/projectDelete'
 import { grantPzfileRoot, revokePzfileRoot } from './fs/pzfile'
 import { getTemplate, patternLookupForTemplate } from './templates/registry'
 import {
@@ -24,6 +26,7 @@ import {
   loadPrintWindowEntry
 } from './windows'
 import { disposePrintWindow, markPrintReady, preparePrintWindow, takePrintSnapshot } from './printWindowState'
+import { exportDiagnosticReport, recordDiagnostic } from './diagnostics'
 
 interface HandleContext {
   senderId: number
@@ -143,6 +146,10 @@ export function registerIpcHandlers(): void {
   handle('project:open', async ({ root }) => {
     const outcome = await openProject(root, patternLookupForTemplate)
     if (outcome.kind === 'opened') grantPzfileRoot(PZFILE_ROOT_PROJECT, outcome.project.root)
+    recordDiagnostic(outcome.kind === 'opened' ? 'info' : 'warn', '打开项目', {
+      kind: outcome.kind,
+      photos: outcome.kind === 'opened' ? outcome.project.document.photos.length : 0
+    })
     // 会话由主进程定调，编辑器窗口镜像它：谁发起打开都一样，界面不自己记一份
     notifyEditor('project:session', outcome)
     return outcome
@@ -151,26 +158,76 @@ export function registerIpcHandlers(): void {
   handle('project:close', async ({ root }) => {
     await closeProject(root)
     revokePzfileRoot(PZFILE_ROOT_PROJECT)
+    recordDiagnostic('info', '关闭项目')
     notifyEditor('project:closed', { root })
   })
 
   handle('project:save', async ({ root, document }) => saveProject(root, document))
 
-  handle('project:create', async ({ parent, name }) => createProject(parent, name))
+  handle('project:create', async ({ parent, name }) => {
+    const outcome = await createProject(parent, name)
+    recordDiagnostic(outcome.kind === 'created' ? 'info' : 'warn', '新建项目', {
+      kind: outcome.kind,
+      name
+    })
+    return outcome
+  })
 
-  handle('photo:import', (input, context) =>
-    runPhotoImport(input, (progress) =>
+  handle('project:delete', async ({ root, name, permanent }) => {
+    if (isProjectOpen(root)) {
+      return { kind: 'refused', reason: '项目正在当前窗口打开，请先关闭再删除' }
+    }
+    const outcome = await deleteProject(root, name, permanent)
+    recordDiagnostic(outcome.kind === 'deleted' ? 'info' : 'warn', permanent ? '永久删除项目' : '删除项目', {
+      kind: outcome.kind,
+      permanent
+    })
+    return outcome
+  })
+
+  handle('cache:stats', async ({ root }) => {
+    const resolved = lookupProjectRoot(root)
+    if (resolved === null) return { cacheBytes: 0, cacheFiles: 0, totalBytes: 0, totalFiles: 0 }
+    return measureProject(resolved)
+  })
+
+  handle('cache:clear', async ({ root }) => {
+    const access = requireWriteAccess(root)
+    if (access.kind === 'denied') return { kind: 'refused', reason: access.reason }
+    const cleared = await clearProjectCache(access.root)
+    recordDiagnostic('info', '清理派生图缓存', { bytes: cleared.clearedBytes, files: cleared.clearedFiles })
+    return { kind: 'cleared', ...cleared }
+  })
+
+  handle('photo:import', async (input, context) => {
+    const outcome = await runPhotoImport(input, (progress) =>
       context.emit('photo:import-progress', { requestId: input.requestId, ...progress })
     )
-  )
+    recordDiagnostic(outcome.kind === 'imported' ? 'info' : 'warn', '导入照片', {
+      kind: outcome.kind,
+      imported: outcome.kind === 'imported' ? outcome.photos.length : 0,
+      failed: outcome.kind === 'imported' ? outcome.failures.length : 0
+    })
+    return outcome
+  })
 
   handle('photo:import-cancel', ({ requestId }) => ({ cancelled: cancelPhotoImport(requestId) }))
 
   handle('preview:ensure', (input, context) =>
-    runPreviewEnsure(input, (progress) => context.emit('preview:progress', { requestId: input.requestId, ...progress }))
+    runDerivedEnsure('preview', input, (progress) =>
+      context.emit('derived:progress', { requestId: input.requestId, tier: 'preview', ...progress })
+    )
   )
 
-  handle('preview:cancel', ({ requestId }) => ({ cancelled: cancelPreviewEnsure(requestId) }))
+  handle('preview:cancel', ({ requestId }) => ({ cancelled: cancelDerivedEnsure(requestId) }))
+
+  handle('thumb:ensure', (input, context) =>
+    runDerivedEnsure('thumb', input, (progress) =>
+      context.emit('derived:progress', { requestId: input.requestId, tier: 'thumb', ...progress })
+    )
+  )
+
+  handle('thumb:cancel', ({ requestId }) => ({ cancelled: cancelDerivedEnsure(requestId) }))
 
   handle('export:default-target', ({ root, projectName }) => ({
     path: defaultExportTarget(root, projectName, new Date())
@@ -191,11 +248,23 @@ export function registerIpcHandlers(): void {
     return { path: picked.canceled || picked.filePath === '' ? null : picked.filePath }
   })
 
-  handle('export:start', (input, context) =>
-    runExport(input, (progress) => context.emit('export:progress', progress))
-  )
+  handle('export:start', async (input, context) => {
+    const outcome = await runExport(input, (progress) => context.emit('export:progress', progress))
+    recordDiagnostic(outcome.kind === 'done' ? 'info' : outcome.kind === 'cancelled' ? 'warn' : 'error', '导出结束', {
+      kind: outcome.kind,
+      quality: input.document.export.quality,
+      pages: outcome.kind === 'done' ? outcome.pages : input.document.pages.length,
+      ...(outcome.kind === 'failed' ? { stage: outcome.stage } : {})
+    })
+    return outcome
+  })
 
   handle('export:cancel', ({ requestId }) => ({ cancelled: cancelExport(requestId) }))
 
   handle('export:reveal-last', () => ({ revealed: revealLastExport() }))
+
+  // 渲染进程的异常与关键操作上报（FR-EDIT-04）；诊断包由用户显式导出，绝不自动发送
+  handle('diag:report', ({ level, message, context }) => recordDiagnostic(level, message, context))
+
+  handle('diag:export', () => exportDiagnosticReport(getEditorWindow()))
 }

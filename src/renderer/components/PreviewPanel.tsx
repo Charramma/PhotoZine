@@ -11,11 +11,11 @@ import { computeLayout, sameLayout, type LayoutReport } from '@shared/domain/lay
 import { CSS_PX_PER_MM, DERIVED_TIERS, EDITOR_PREVIEW, PAGE_SIZES } from '@shared/domain/constants'
 import { setPageLocked, setSlotFocus } from '@shared/domain/project/pages'
 import type { PageItem } from '@shared/domain/project/schema'
-import type { Pattern, RectMm, Template } from '@shared/domain/template/schema'
+import type { Pattern, RectMm } from '@shared/domain/template/schema'
 import { userReason } from '@shared/domain/userError'
 import { MagazineDocumentPage, MagazineFonts } from '@shared/magazine'
-import { cancelPreviews, ensurePreviews, onPreviewProgress } from '../api/preview'
-import { getTemplate } from '../api/template'
+import { cancelDerived, ensurePreviews, onDerivedProgress } from '../api/derived'
+import { useTemplate } from '../hooks/useTemplate'
 import { applyDocumentCommand, runAutoLayout, runSwitchPagePattern } from '../store/documentCommands'
 import { useEditorUi } from '../store/editorUi'
 import { useProjectSession } from '../store/projectSession'
@@ -112,8 +112,7 @@ export function PreviewPanel() {
   const photosKey = photos.map((photo) => `${photo.id}:${photo.fileName}`).join('\n')
   const templateId = document?.layout.templateId
 
-  const [template, setTemplate] = useState<Template | null>(null)
-  const [templateError, setTemplateError] = useState<string | null>(null)
+  const { template, error: templateError } = useTemplate(templateId)
   const [previewStatus, setPreviewStatus] = useState<PreviewStatus>({ kind: 'idle' })
   const [imageVersion, setImageVersion] = useState(0)
 
@@ -129,34 +128,9 @@ export function PreviewPanel() {
   const dragCleanupRef = useRef<(() => void) | null>(null)
   const previewIntent = useEditorUi((state) => state.previewIntent)
   const exportRequest = useEditorUi((state) => state.exportRequest)
+  const cacheEpoch = useEditorUi((state) => state.cacheEpoch)
   const consumedIntentRef = useRef(0)
   const consumedExportRef = useRef(exportRequest)
-
-  useEffect(() => {
-    if (templateId === undefined) {
-      setTemplate(null)
-      setTemplateError(null)
-      return
-    }
-    let active = true
-    setTemplate(null)
-    setTemplateError(null)
-    void getTemplate(templateId)
-      .then((loaded) => {
-        if (!active) return
-        if (loaded === null) {
-          setTemplateError(`模板「${templateId}」没有随包提供，版面无法渲染`)
-          return
-        }
-        setTemplate(loaded)
-      })
-      .catch((error: unknown) => {
-        if (active) setTemplateError(userReason(error))
-      })
-    return () => {
-      active = false
-    }
-  }, [templateId])
 
   // 预览档按需补齐（FR-PREVIEW-01）：只读会话不生成缓存，进度走事件流
   useEffect(() => {
@@ -166,7 +140,8 @@ export function PreviewPanel() {
     }
     const requestId = crypto.randomUUID()
     let active = true
-    const stop = onPreviewProgress((progress) => {
+    const stop = onDerivedProgress((progress) => {
+      if (progress.tier !== 'preview') return
       if (active && progress.requestId === requestId) {
         setPreviewStatus({ kind: 'working', total: progress.total, done: progress.done })
       }
@@ -198,9 +173,9 @@ export function PreviewPanel() {
     return () => {
       active = false
       stop()
-      void cancelPreviews(requestId)
+      void cancelDerived(requestId, 'preview')
     }
-  }, [root, readOnly, photosKey])
+  }, [root, readOnly, photosKey, cacheEpoch])
 
   const pageSizeKey = document?.layout.pageSize ?? 'A4-portrait'
   const frame = PAGE_SIZES[pageSizeKey]

@@ -8,6 +8,7 @@ import {
   applyDocumentCommand,
   runAutoLayout,
   runRedo,
+  runRemovePhotos,
   runSetExportSettings,
   runSetShowPageNumbers,
   runSwitchPagePattern,
@@ -235,6 +236,47 @@ describe('runSwitchPagePattern', () => {
 
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.reason).toContain('只读')
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+})
+
+describe('runRemovePhotos', () => {
+  it('移除照片后从文档里消失、槽位清空并重排，且可撤销', () => {
+    const photos = makePhotoList(2)
+    const initial = makeDocument({ photos })
+    open(initial)
+    runAutoLayout(template)
+    requestSave.mockReset()
+    const target = photos[0]
+    if (target === undefined) throw new Error('夹具没有产出照片')
+    const before = session()?.document
+
+    const outcome = runRemovePhotos([target.id], template)
+
+    expect(outcome.kind).toBe('removed')
+    expect(session()?.document.photos.some((photo) => photo.id === target.id)).toBe(false)
+    expect(requestSave).toHaveBeenCalledTimes(1)
+
+    expect(runUndo()).toBe(true)
+    expect(session()?.document).toBe(before)
+  })
+
+  it('要移除的照片都不在文档里时不算改动，不写盘', () => {
+    open(makeDocument())
+
+    expect(runRemovePhotos(['ffffffff-ffff-4fff-8fff-ffffffffffff'], template).kind).toBe('none')
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+
+  it('只读会话拒绝移除，不写盘', () => {
+    const photos = makePhotoList(1)
+    open(makeDocument({ photos }), '该项目已在别处打开')
+    const target = photos[0]
+    if (target === undefined) throw new Error('夹具没有产出照片')
+
+    const outcome = runRemovePhotos([target.id], template)
+
+    expect(outcome.kind).toBe('refused')
     expect(requestSave).not.toHaveBeenCalled()
   })
 })

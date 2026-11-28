@@ -12,7 +12,7 @@ import { PDFDocument } from 'pdf-lib'
 import { shell, type BrowserWindow } from 'electron'
 import { requireWriteAccess } from '../fs/projectStore'
 import { projectPath } from '../fs/projectPath'
-import { ensurePreviewImages } from '../image/previewImages'
+import { ensureDerivedImages } from '../image/derivedImages'
 import { ensurePrintImages, type PrintPhoto } from '../image/printImages'
 import { getTemplate } from '../templates/registry'
 import { createExportPrintWindow, loadPrintWindowEntry } from '../windows'
@@ -166,8 +166,9 @@ async function execute(
 
   // 第一步：派生档。屏幕档直接用预览档，其余两档按版面放置尺寸选打印档位。
   if (document.export.quality === 'screen') {
-    await ensurePreviewImages(
+    await ensureDerivedImages(
       root,
+      'preview',
       photos.map((photo) => ({ id: photo.id, fileName: photo.fileName })),
       signal,
       (progress) =>

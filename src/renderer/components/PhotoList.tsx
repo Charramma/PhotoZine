@@ -27,8 +27,12 @@ import {
   type SortDirection
 } from '@shared/domain/project/ordering'
 import type { PageItem, PhotoItem } from '@shared/domain/project/schema'
+import { countCharacters } from '@shared/domain/project/schema'
+import { userReason } from '@shared/domain/userError'
 import { pzfileUrl } from '@shared/fs/pzfileUrl'
-import { applyDocumentCommand } from '../store/documentCommands'
+import { cancelDerived, ensureThumbnails, onDerivedProgress } from '../api/derived'
+import { useTemplate } from '../hooks/useTemplate'
+import { applyDocumentCommand, runRemovePhotos } from '../store/documentCommands'
 import { useEditorUi } from '../store/editorUi'
 import { useProjectSession } from '../store/projectSession'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -63,15 +67,27 @@ export function PhotoList() {
   const session = useProjectSession((state) => state.session)
   const selectedId = useEditorUi((state) => state.selectedPhotoId)
   const selectPhoto = useEditorUi((state) => state.selectPhoto)
+  const cacheEpoch = useEditorUi((state) => state.cacheEpoch)
+  const removePhotoRequest = useEditorUi((state) => state.removePhotoRequest)
   const photos = useMemo(() => session?.document.photos ?? NO_PHOTOS, [session])
   const writable = session !== null && session.readOnlyReason === null
+  const { template } = useTemplate(session?.document.layout.templateId)
+
+  // 补齐缩略图只认照片身份：文档对象会因裁切/锁定等操作换引用，但照片清单没变就不该重跑
+  const photosRef = useRef(photos)
+  photosRef.current = photos
+  const photosKey = photos.map((photo) => `${photo.id}:${photo.fileName}`).join('\n')
 
   const [spec, setSpec] = useState<PhotoSortSpec>({ by: 'takenAt', direction: 'asc' })
   const [notice, setNotice] = useState<string | null>(null)
   /** 确认框只对"用户点了自动排序且顺序确实会变"打开，执行用的是这份快照 */
   const [pendingSort, setPendingSort] = useState<PhotoSortSpec | null>(null)
+  const [pendingRemove, setPendingRemove] = useState<PhotoItem | null>(null)
   const [activeId, setActiveId] = useState<string | null>(null)
   const [overIndex, setOverIndex] = useState<number | null>(null)
+  const [thumbVersion, setThumbVersion] = useState(0)
+  const [thumbProgress, setThumbProgress] = useState<{ done: number; total: number } | null>(null)
+  const consumedRemoveRef = useRef(removePhotoRequest)
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const virtualizer = useVirtualizer({
@@ -85,6 +101,55 @@ export function PhotoList() {
   const missingIds = useMemo(() => new Set(session?.missingPhotoIds ?? []), [session])
   const usage = useMemo(() => usageByPhoto(session?.document.pages ?? []), [session])
   const selectedIndex = photos.findIndex((photo) => photo.id === selectedId)
+
+  // 缩略图缺失即重建（T4-CACHE、FR-PHOTO-06）：批量清理缓存或换项目后由这里补齐，
+  // 只读会话不生成缓存（AGENTS.md §3.6）；进度走事件流，界面不轮询。
+  useEffect(() => {
+    const root = session?.root
+    if (root === undefined || !writable || photosKey === '') return
+    const requestId = crypto.randomUUID()
+    let active = true
+    const stop = onDerivedProgress((progress) => {
+      if (progress.tier !== 'thumb' || progress.requestId !== requestId) return
+      if (active) setThumbProgress({ done: progress.done, total: progress.total })
+    })
+    setThumbProgress({ done: 0, total: photosRef.current.length })
+    void ensureThumbnails({
+      requestId,
+      root,
+      photos: photosRef.current.map((photo) => ({ id: photo.id, fileName: photo.fileName }))
+    })
+      .then((result) => {
+        if (!active) return
+        setThumbProgress(null)
+        if (result.kind === 'done') {
+          // 首轮取图可能已经 404，递增版本让 `<img>` 重新请求
+          setThumbVersion((version) => version + 1)
+          if (result.failures.length > 0) {
+            setNotice(`有 ${result.failures.length} 张照片的缩略图生成失败：${result.failures[0]?.reason ?? ''}`)
+          }
+        }
+      })
+      .catch((error: unknown) => {
+        if (!active) return
+        setThumbProgress(null)
+        setNotice(`缩略图补齐失败：${userReason(error)}`)
+      })
+    return () => {
+      active = false
+      stop()
+      void cancelDerived(requestId, 'thumb')
+    }
+  }, [session?.root, writable, photosKey, cacheEpoch])
+
+  // `Delete` 与行内按钮共用一个确认框：消费意图后只弹一次
+  useEffect(() => {
+    if (removePhotoRequest === consumedRemoveRef.current) return
+    consumedRemoveRef.current = removePhotoRequest
+    if (!writable) return
+    const target = photos.find((photo) => photo.id === useEditorUi.getState().selectedPhotoId)
+    if (target !== undefined) setPendingRemove(target)
+  }, [removePhotoRequest, photos, writable])
 
   // 键盘连续移动时别让选中项跑出视野（FR-ORDER-01 的可访问性前提）
   useEffect(() => {
@@ -152,6 +217,23 @@ export function PhotoList() {
     setPendingSort(null)
   }, [pendingSort, photos])
 
+  const removeConfirmed = useCallback((): void => {
+    const target = pendingRemove
+    setPendingRemove(null)
+    if (target === null) return
+    if (template === null) {
+      setNotice('版面模板还没准备好，暂时无法移除照片，请稍后重试')
+      return
+    }
+    const outcome = runRemovePhotos([target.id], template)
+    if (outcome.kind === 'removed') {
+      if (useEditorUi.getState().selectedPhotoId === target.id) selectPhoto(null)
+      setNotice(`已移除「${target.fileName}」，未锁定的页已重新排版；可用 Ctrl+Z 撤销`)
+    } else if (outcome.kind === 'refused') {
+      setNotice(outcome.reason)
+    }
+  }, [pendingRemove, template, selectPhoto])
+
   if (session === null) return <p className={styles.hint}>先打开项目文件夹</p>
 
   const withoutTime = countPhotosWithoutTime(photos)
@@ -198,6 +280,11 @@ export function PhotoList() {
           {notice}
         </p>
       )}
+      {thumbProgress !== null && (
+        <p className={styles.notice} data-smoke="thumb-status">
+          {`正在补齐缩略图 ${thumbProgress.done} / ${thumbProgress.total}`}
+        </p>
+      )}
 
       <DndContext
         sensors={sensors}
@@ -224,7 +311,9 @@ export function PhotoList() {
                   dragging={photo.id === activeId}
                   insertTarget={overIndex === row.index && activeId !== photo.id}
                   writable={writable}
+                  thumbVersion={thumbVersion}
                   onSelect={selectPhoto}
+                  onRemove={setPendingRemove}
                 />
               )
             })}
@@ -258,6 +347,30 @@ export function PhotoList() {
         onConfirm={applySort}
         onCancel={() => setPendingSort(null)}
       />
+
+      <ConfirmDialog
+        open={pendingRemove !== null}
+        title="移除照片"
+        description={
+          pendingRemove === null ? null : (
+            <>
+              <p>
+                {`将从项目里移除「${pendingRemove.fileName}」`}
+                {countCharacters(pendingRemove.description) > 0
+                  ? `，它的 ${countCharacters(pendingRemove.description)} 字描述也会一并移除。`
+                  : '。'}
+              </p>
+              <p>
+                项目内的照片拷贝会在关闭项目时移入系统回收站，你源文件夹里的原文件不会被动。可以用 Ctrl+Z
+                撤销这次移除。
+              </p>
+            </>
+          )
+        }
+        confirmLabel="移除"
+        onConfirm={removeConfirmed}
+        onCancel={() => setPendingRemove(null)}
+      />
     </div>
   )
 }
@@ -272,11 +385,14 @@ interface RowProps {
   dragging: boolean
   insertTarget: boolean
   writable: boolean
+  thumbVersion: number
   onSelect(photoId: string): void
+  onRemove(photo: PhotoItem): void
 }
 
 function PhotoRow(props: RowProps) {
-  const { photo, index, top, selected, missing, pageCount, dragging, insertTarget, writable, onSelect } = props
+  const { photo, index, top, selected, missing, pageCount, dragging, insertTarget, writable, thumbVersion, onSelect, onRemove } =
+    props
   const drag = useDraggable({ id: photo.id, disabled: !writable })
   const drop = useDroppable({ id: index, disabled: !writable })
   const { setNodeRef: setDragNodeRef } = drag
@@ -309,19 +425,34 @@ function PhotoRow(props: RowProps) {
         data-smoke="photo-handle"
       />
       <button type="button" className={styles.pick} onClick={() => onSelect(photo.id)} aria-pressed={selected} data-smoke="photo-pick">
-        <RowBody photo={photo} index={index} missing={missing} pageCount={pageCount} />
+        <RowBody photo={photo} index={index} missing={missing} pageCount={pageCount} thumbVersion={thumbVersion} />
       </button>
+      <button
+        type="button"
+        className={styles.remove}
+        onClick={() => onRemove(photo)}
+        disabled={!writable}
+        aria-label={`移除「${photo.fileName}」`}
+        title="移除照片"
+        data-smoke="photo-remove"
+      />
     </li>
   )
 }
 
 /** 一行的内容（FR-PHOTO-02）：序号 · 缩略图 · 文件名与描述首行摘要 · 徽标 */
-function RowBody({ photo, index, missing, pageCount }: Pick<RowProps, 'photo' | 'index' | 'missing' | 'pageCount'>) {
+function RowBody({
+  photo,
+  index,
+  missing,
+  pageCount,
+  thumbVersion
+}: Pick<RowProps, 'photo' | 'index' | 'missing' | 'pageCount' | 'thumbVersion'>) {
   const summary = descriptionSummary(photo.description, PHOTO_LIST.summaryMaxChars)
   return (
     <>
       <span className={styles.order}>{index + 1}</span>
-      <Thumbnail photo={photo} />
+      <Thumbnail photo={photo} version={thumbVersion} />
       <span className={styles.meta}>
         <span className={styles.name} title={photo.fileName}>
           {photo.fileName}
@@ -342,22 +473,29 @@ function Ghost({ photo, index }: { photo: PhotoItem; index: number }) {
   return (
     <div className={styles.ghost} data-smoke="photo-ghost">
       <span className={styles.order}>{index + 1}</span>
-      <Thumbnail photo={photo} />
+      <Thumbnail photo={photo} version={0} />
       <span className={styles.name}>{photo.fileName}</span>
     </div>
   )
 }
 
-/** 缩略图缺失（缓存被清理）时留占位，不显示破图；重建入口属缓存管理（FR-PHOTO-06） */
-function Thumbnail({ photo }: { photo: PhotoItem }) {
+/**
+ * 缩略图只取 `thumbnails/` 档（AGENTS.md §4.9）。文件缺失时留占位不显示破图，
+ * 由列表的补齐任务重建；`version` 变化时换查询串让浏览器重新取一次（FR-PHOTO-06）。
+ */
+function Thumbnail({ photo, version }: { photo: PhotoItem; version: number }) {
   const url = pzfileUrl(PZFILE_ROOT_PROJECT, derivedPath(PROJECT_DIRS.thumbnails, photo.id))
   const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    setFailed(false)
+  }, [version])
   if (url === null || failed) return <span className={styles.thumb} />
   return (
     <span className={styles.thumb}>
       <img
+        key={version}
         className={styles.thumbImage}
-        src={url}
+        src={`${url}?v=${version}`}
         alt=""
         width={PHOTO_LIST.thumbEdgePx}
         height={PHOTO_LIST.thumbEdgePx}

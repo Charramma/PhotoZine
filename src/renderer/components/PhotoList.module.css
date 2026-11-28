@@ -128,6 +128,34 @@
   background: var(--pz-ui-selected);
 }
 
+/* 行内移除入口：低存在感，悬停才显色，不与"选中"抢注意力（AGENTS.md §4.7） */
+.remove {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background-color: transparent;
+  color: var(--pz-ui-muted);
+  cursor: pointer;
+}
+
+.remove::before {
+  content: '×';
+  font-size: 16px;
+  line-height: 1;
+}
+
+.remove:hover:not(:disabled) {
+  border-color: var(--pz-ui-border);
+  color: var(--pz-ui-fail);
+}
+
+.remove:disabled {
+  visibility: hidden;
+}
+
 .order {
   flex: none;
   width: 26px;

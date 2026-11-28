@@ -1,5 +1,6 @@
 import { autoLayoutDocument, computeLayout, type LayoutReport } from '@shared/domain/layout/computeLayout'
 import { switchPagePattern, type SwitchPageResult } from '@shared/domain/layout/switchPage'
+import { removePhotosFromDocument } from '@shared/domain/project/removePhotos'
 import { setExportSettings, setShowPageNumbers } from '@shared/domain/project/settings'
 import type { ExportSettings, ProjectDocument } from '@shared/domain/project/schema'
 import type { Template } from '@shared/domain/template/schema'
@@ -95,6 +96,34 @@ export function runSwitchPagePattern(pageId: string, patternId: string, template
       return outcome.ok ? outcome.document : null
     },
     { label: '换版式' }
+  )
+  return outcome
+}
+
+/** 移除照片的结果：领域函数负责级联清引用与自愈重排（FR-PHOTO-03、FR-LAYOUT-02a） */
+export type RemovePhotosOutcome =
+  | { kind: 'removed'; removedPhotoIds: string[]; report: LayoutReport }
+  /** 传进来的照片都已经不在文档里：不标脏、不写盘、不入撤销栈 */
+  | { kind: 'none' }
+  | { kind: 'refused'; reason: string }
+
+/**
+ * 移除照片命令（T13）：文档级操作，可 Ctrl+Z 撤销；
+ * 项目内的原图拷贝由主进程在关闭项目时移入回收站（总体设计稿 D-13）。
+ */
+export function runRemovePhotos(photoIds: readonly string[], template: Template): RemovePhotosOutcome {
+  let outcome: RemovePhotosOutcome = { kind: 'refused', reason: '项目未打开或处于只读状态，无法移除照片' }
+  applyDocumentCommand(
+    (document) => {
+      const result = removePhotosFromDocument(document, photoIds, template, () => crypto.randomUUID())
+      if (result === null) {
+        outcome = { kind: 'none' }
+        return null
+      }
+      outcome = { kind: 'removed', removedPhotoIds: result.removedPhotoIds, report: result.report }
+      return result.document
+    },
+    { label: photoIds.length > 1 ? `移除 ${photoIds.length} 张照片` : '移除照片' }
   )
   return outcome
 }

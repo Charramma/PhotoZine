@@ -97,6 +97,9 @@ export const PROJECT_CREATE = {
   maxSuggestionAttempts: 20
 } as const
 
+/** 诊断日志只留在内存里的最近条数（FR-EDIT-04）：够复盘一次操作，又不会长期占内存 */
+export const DIAGNOSTICS = { limit: 200 } as const
+
 /** 单张照片描述的字符上限（FR-DESC-01） */
 export const DESCRIPTION_MAX_CHARS = 2000
 

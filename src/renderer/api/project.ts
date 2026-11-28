@@ -1,4 +1,11 @@
-import type { CreateProjectInput, CreateProjectOutcome, OpenOutcome, SaveOutcome } from '@shared/ipc/contract'
+import type {
+  CreateProjectInput,
+  CreateProjectOutcome,
+  DeleteProjectInput,
+  DeleteProjectOutcome,
+  OpenOutcome,
+  SaveOutcome
+} from '@shared/ipc/contract'
 import type { ProjectDocument } from '@shared/domain/project/schema'
 import { useProjectSession } from '../store/projectSession'
 
@@ -15,6 +22,11 @@ export function pickProjectParent(): Promise<{ root: string | null }> {
 
 export function createProject(input: CreateProjectInput): Promise<CreateProjectOutcome> {
   return window.pz.invoke('project:create', input)
+}
+
+/** 删除项目（FR-PROJ-05）：调用前必须先 `closeProject`，否则主进程会以"正在打开"拒绝 */
+export function deleteProject(input: DeleteProjectInput): Promise<DeleteProjectOutcome> {
+  return window.pz.invoke('project:delete', input)
 }
 
 export function openProject(root: string): Promise<OpenOutcome> {

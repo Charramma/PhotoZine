@@ -8,6 +8,7 @@ import { useEditorUi } from '../store/editorUi'
 import { flushSave } from '../store/saveCoordinator'
 import { useProjectSession, type ProjectSession } from '../store/projectSession'
 import { NewProjectDialog } from './NewProjectDialog'
+import { SettingsDialog } from './SettingsDialog'
 import styles from './EditorTopBar.module.css'
 
 /** 打开结果里"没有可编辑会话"的那些情形，翻译成一句人话（AGENTS.md §3.10） */
@@ -55,6 +56,7 @@ export function EditorTopBar() {
   const createRequest = useEditorUi((state) => state.createProjectRequest)
   const [rejection, setRejection] = useState<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const consumedCreateRef = useRef(createRequest)
 
   const writable = session !== null && session.readOnlyReason === null
@@ -170,6 +172,9 @@ export function EditorTopBar() {
             </button>
           </>
         )}
+        <button type="button" onClick={() => setSettingsOpen(true)} data-smoke="open-settings">
+          设置
+        </button>
       </div>
 
       {rejection !== null && <p className={styles.rejection}>{rejection}</p>}
@@ -191,6 +196,8 @@ export function EditorTopBar() {
         onCancel={() => setCreateOpen(false)}
         onCreated={created}
       />
+
+      <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </>
   )
 }

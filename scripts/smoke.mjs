@@ -1777,6 +1777,217 @@ async function runExportChecks(editorSession) {
   }
 }
 
+/**
+ * T13 的真实环境验收（FR-PHOTO-03/06、FR-SET-02、FR-PROJ-05）：
+ * 缓存清理后缩略图自动重建、移除照片可撤销、关闭项目时回收已移除文件、删除项目进回收站。
+ */
+async function runMaintenanceChecks(editorSession) {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'pz-smoke-maint-'))
+  const projectRoot = path.join(workspace, '维护项目')
+  const cameraCard = path.join(workspace, '相机卡')
+  try {
+    await mkdir(projectRoot, { recursive: true })
+    await mkdir(cameraCard, { recursive: true })
+    await writeFile(
+      path.join(projectRoot, 'project.json'),
+      JSON.stringify(emptyProject({ name: '维护项目' }), null, 2),
+      'utf8'
+    )
+    const sample = path.join(cameraCard, '维护样本.jpg')
+    await SHARP({ create: { width: 600, height: 400, channels: 3, background: '#7d9a6a' } })
+      .jpeg({ quality: 80 })
+      .toFile(sample)
+
+    const opened = await callInEditor(editorSession, 'project:open', { root: projectRoot })
+    const imported = await callInEditor(editorSession, 'photo:import', {
+      requestId: randomUUID(),
+      root: projectRoot,
+      files: [sample],
+      duplicatePolicy: 'ask',
+      existingHashes: []
+    })
+    const photo = (imported.photos ?? [])[0]
+    await callInEditor(editorSession, 'project:save', {
+      root: projectRoot,
+      document: { ...opened.project.document, photos: imported.photos ?? [] }
+    })
+    await callInEditor(editorSession, 'project:close', { root: projectRoot })
+    await callInEditor(editorSession, 'project:open', { root: projectRoot })
+    const listed = await waitFor(
+      '维护项目重新打开后照片回到列表',
+      async () => ((await editorSession.evaluate(`document.querySelectorAll('[data-photo-index]').length`)) === 1 ? true : null),
+      15000
+    )
+    record('维护场景：项目重开后照片回到列表', listed === true)
+
+    // 缓存占用与清理（FR-SET-02、FR-PHOTO-06）
+    await editorSession.evaluate(`document.querySelector('[data-smoke="open-settings"]').click()`)
+    const statsText = await waitFor(
+      '设置页给出缓存占用',
+      async () => {
+        const text = await editorSession.evaluate(
+          `document.querySelector('[data-smoke="settings-cache"]')?.textContent ?? ''`
+        )
+        return text.includes('缓存 ') && text.includes('个文件') ? text : null
+      },
+      10000
+    )
+    record('设置页显示缓存占用与整项目占用', statsText.includes('整个项目'), statsText)
+
+    await editorSession.evaluate(`document.querySelector('[data-smoke="settings-clear"]').click()`)
+    await waitFor(
+      '缓存清理确认框出现',
+      async () => ((await editorSession.evaluate(`document.querySelector('[data-smoke="confirm-ok"]') !== null`)) ? true : null)
+    )
+    await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]').click()`)
+    const clearedText = await waitFor(
+      '缓存清理完成',
+      async () => {
+        const text = await editorSession.evaluate(
+          `document.querySelector('[data-smoke="settings-notice"]')?.textContent ?? ''`
+        )
+        return text.includes('已清理') ? text : null
+      },
+      10000
+    )
+    record('清理缓存给出扣减结果并触发重建', clearedText.includes('已清理'), clearedText)
+
+    const rebuilt = await waitFor(
+      '缩略图自动重建',
+      async () =>
+        (await readdir(path.join(projectRoot, 'thumbnails')).catch(() => [])).some((name) => name.endsWith('.jpg'))
+          ? true
+          : null,
+      30000
+    )
+    record('清理缓存后缩略图按需自动重建（T4-CACHE）', rebuilt === true)
+
+    await editorSession.evaluate(`document.querySelector('[data-smoke="settings-close"]').click()`)
+    await waitFor(
+      '设置关闭',
+      async () =>
+        (await editorSession.evaluate(`document.querySelector('[data-smoke="settings-dialog"][open]') === null`))
+          ? true
+          : null
+    )
+
+    // 移除照片 + 撤销（FR-PHOTO-03、FR-EDIT-01）
+    const removeViaDelete = async () => {
+      await editorSession.evaluate(
+        `document.querySelector('[data-photo-index="0"]').querySelector('[data-smoke="photo-pick"]').click()`
+      )
+      await editorSession.evaluate(
+        `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }))`
+      )
+      await waitFor(
+        '移除确认框出现',
+        async () =>
+          (await editorSession.evaluate(`document.querySelector('[data-smoke="confirm-ok"]') !== null`)) ? true : null
+      )
+      await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]').click()`)
+    }
+
+    await removeViaDelete()
+    const removed = await waitFor(
+      '照片计数归零',
+      async () => {
+        const text = await editorSession.evaluate(`document.querySelector('[data-smoke="photo-count"]')?.textContent ?? ''`)
+        return text.includes('0 张') ? text : null
+      },
+      10000
+    )
+    record('Delete 移除照片：确认后计入文档', removed.includes('0 张'), removed)
+    await waitForSaved(editorSession)
+
+    await editorSession.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))`
+    )
+    const restored = await waitFor(
+      '撤销恢复照片',
+      async () => {
+        const text = await editorSession.evaluate(`document.querySelector('[data-smoke="photo-count"]')?.textContent ?? ''`)
+        return text.includes('1 张') ? text : null
+      },
+      10000
+    )
+    record('移除照片可用 Ctrl+Z 撤销', restored.includes('1 张'), restored)
+    await waitForSaved(editorSession)
+
+    await editorSession.evaluate(`document.querySelector('[data-smoke="close-project"]').click()`)
+    await waitFor(
+      '关闭项目',
+      async () =>
+        (await editorSession.evaluate(`document.querySelector('[data-smoke="project-name"]') === null`)) ? true : null,
+      15000
+    )
+    record(
+      '撤销后的照片文件在关闭项目时不会被回收',
+      photo !== undefined && (await exists(path.join(projectRoot, 'photos', photo.fileName)))
+    )
+
+    // 真正移除后关闭项目：文件进入系统回收站（photos/ 里消失）
+    await callInEditor(editorSession, 'project:open', { root: projectRoot })
+    await waitFor(
+      '重开项目后照片回到列表',
+      async () => ((await editorSession.evaluate(`document.querySelectorAll('[data-photo-index]').length`)) === 1 ? true : null),
+      15000
+    )
+    await removeViaDelete()
+    await waitFor(
+      '照片计数再次归零',
+      async () => {
+        const text = await editorSession.evaluate(`document.querySelector('[data-smoke="photo-count"]')?.textContent ?? ''`)
+        return text.includes('0 张') ? text : null
+      },
+      10000
+    )
+    await waitForSaved(editorSession)
+    await editorSession.evaluate(`document.querySelector('[data-smoke="close-project"]').click()`)
+    await waitFor(
+      '关闭项目以触发回收',
+      async () =>
+        (await editorSession.evaluate(`document.querySelector('[data-smoke="project-name"]') === null`)) ? true : null,
+      15000
+    )
+    record(
+      '关闭项目时已移除照片的拷贝进入回收站',
+      photo !== undefined && (await exists(path.join(projectRoot, 'photos', photo.fileName))) === false
+    )
+
+    // 删除项目（FR-PROJ-05）：输入项目名后才放行，默认进回收站
+    await callInEditor(editorSession, 'project:open', { root: projectRoot })
+    await waitFor(
+      '删除前项目处于打开状态',
+      async () => ((await editorSession.evaluate(`document.querySelector('[data-smoke="project-name"]') !== null`)) ? true : null),
+      15000
+    )
+    await editorSession.evaluate(`document.querySelector('[data-smoke="open-settings"]').click()`)
+    await waitFor(
+      '设置页打开',
+      async () =>
+        (await editorSession.evaluate(`document.querySelector('[data-smoke="settings-dialog"][open]') !== null`)) ? true : null
+    )
+    await editorSession.evaluate(`(() => {
+      const input = document.querySelector('[data-smoke="settings-delete-name"]')
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(input, '维护项目')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    const deleteEnabled = await waitFor(
+      '输入正确项目名后删除按钮可用',
+      async () => ((await editorSession.evaluate(`document.querySelector('[data-smoke="settings-delete-go"]')?.disabled === false`)) ? true : null),
+      5000
+    )
+    record('删除项目要求输入项目名确认', deleteEnabled === true)
+
+    await editorSession.evaluate(`document.querySelector('[data-smoke="settings-delete-go"]').click()`)
+    const trashed = await waitFor('项目文件夹进入回收站', async () => ((await exists(projectRoot)) ? null : true), 15000)
+    record('删除项目：关闭后文件夹完整进入回收站', trashed === true)
+  } finally {
+    await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined)
+  }
+}
+
 const app = launchApp()
 let editorSession = null
 let interruption = null
@@ -1812,6 +2023,7 @@ try {
   await runLayoutChecks(editorSession)
   await runPreviewChecks(editorSession)
   await runExportChecks(editorSession)
+  await runMaintenanceChecks(editorSession)
 } catch (error) {
   interruption = error
   if (editorSession) {
