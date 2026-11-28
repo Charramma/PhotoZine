@@ -1,4 +1,6 @@
+import type { PatternLookup } from '../invariants'
 import { PROJECT_SCHEMA_VERSION, type PhotoItem, type ProjectDocument } from '../schema'
+import type { Template } from '../../template/schema'
 
 /** 测试夹具：一份形状完整、可直接落盘的项目文档，按需覆写（schema 一致性由 schema.test.ts 断言） */
 
@@ -77,4 +79,22 @@ export function makeDocument(overrides: Partial<ProjectDocument> = {}): ProjectD
 /** 落盘文本，供需要"磁盘原文"的用例使用 */
 export function makeDocumentJson(document: ProjectDocument): string {
   return JSON.stringify(document, null, 2)
+}
+
+/** 用例里生成合法页 id（`pageSchema.id` 是 UUID）：已有页 id 固定，新页从这里取 */
+let pageSequence = 0
+
+export function nextPageId(): string {
+  pageSequence += 1
+  return `00000000-0000-4000-8000-${String(pageSequence).padStart(12, '0')}`
+}
+
+/** 按模板给不变式校验器一份版式查询：判读失败的用例要断言"自愈后零 fixes" */
+export function lookupFor(template: Template): PatternLookup {
+  return (patternId) => {
+    const pattern = template.patterns.find((candidate) => candidate.id === patternId)
+    return pattern === undefined
+      ? undefined
+      : { slotCount: pattern.slotCount, textCount: pattern.texts.length, allowRepeat: pattern.allowRepeat }
+  }
 }

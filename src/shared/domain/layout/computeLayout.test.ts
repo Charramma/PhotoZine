@@ -4,6 +4,7 @@ import type { PageItem, PhotoItem } from '../project/schema'
 import { makeDocument, makePhoto, makePhotoList, photoAt } from '../project/__fixtures__/document'
 import { photoOrientation, templateSchema } from '../template/schema'
 import editorialWhiteJson from '../../../../resources/templates/editorial-white.json'
+import travelJson from '../../../../resources/templates/travel-documentary.json'
 import { autoLayoutDocument, computeLayout, sameLayout, type PlannedPage } from './computeLayout'
 
 /**
@@ -456,6 +457,44 @@ describe('属性化不变式（总体设计稿 §9：随机序列 ×1000）', ()
       const kept = plan.pages.filter((page) => page.kind === 'locked')
       expect(kept.map((page) => (page.kind === 'locked' ? page.page.id : '')), where).toEqual(pages.map((page) => page.id))
     }
+  })
+})
+
+describe('第二份随包模板：旅行纪实', () => {
+  const travel = templateSchema.parse(travelJson)
+
+  it('1–12 张照片都能排出无空槽、顺序不乱的版面', () => {
+    for (let count = 1; count <= 12; count += 1) {
+      const photos = photosOf(count)
+      const plan = computeLayout(docWith(photos), travel)
+      const where = `count=${count}`
+      expect(plan.report.blocker, where).toBeNull()
+      expect(plan.report.emptySlotTotal, where).toBe(0)
+      expect(plan.report.unplacedPhotoIds, where).toEqual([])
+      expect(flatPhotoIds(plan.pages), where).toEqual(photos.map((photo) => photo.id))
+    }
+  })
+
+  it('长文 promote 落到 story-page，照片仍是这张', () => {
+    const coverPhoto = makePhoto(0, { id: 'coccccccc-cccc-4ccc-8ccc-cccccccccccc', ...SQUARE })
+    const longPhoto = makePhoto(1, {
+      id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      ...PORTRAIT,
+      description: longDescription(700)
+    })
+    const outcome = autoLayoutDocument(
+      docWith([longPhoto, coverPhoto], [], {
+        meta: { ...makeDocument().meta, coverPhotoId: coverPhoto.id },
+        layout: { templateId: 'travel-documentary', pageSize: 'A4-portrait', showPageNumbers: true }
+      }),
+      travel,
+      () => 'p'
+    )
+    if (outcome === null) throw new Error('首次排版不该返回 null')
+    const page = outcome.document.pages.at(1)
+    expect(page?.patternId).toBe('story-page')
+    expect(page?.slots[0]?.photoId).toBe(longPhoto.id)
+    expect(page?.texts.find((text) => text.key === 'body')?.overflowApplied).toBe('promote')
   })
 })
 

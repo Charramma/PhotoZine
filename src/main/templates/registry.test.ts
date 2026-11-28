@@ -31,7 +31,7 @@ describe('随包发布的模板', () => {
   it('能解析、能过静态校验，文件名与模板 id 一致', async () => {
     const registry = await readTemplates(SHIPPED_DIR)
     expect(registry.failures).toEqual([])
-    expect([...registry.templates.keys()]).toEqual(['editorial-white'])
+    expect([...registry.templates.keys()]).toEqual(['editorial-white', 'travel-documentary'])
   })
 
   it('版式清单是对外契约的一部分，改名要过界面与文档', async () => {
@@ -45,6 +45,20 @@ describe('随包发布的模板', () => {
       'content:trio',
       'content:tall-pair',
       'content:essay'
+    ])
+  })
+
+  it('旅行纪实的版式清单同样受契约保护（FR-LAYOUT-01）', async () => {
+    const template = (await readTemplates(SHIPPED_DIR)).templates.get('travel-documentary')
+    if (template === undefined) throw new Error('随包模板缺失 travel-documentary')
+    expect(template.name).toBe('旅行纪实')
+    expect(template.patterns.map((pattern) => `${pattern.role}:${pattern.id}`)).toEqual([
+      'cover:cover-bleed',
+      'content:journey-full',
+      'content:story-page',
+      'content:duo-caption',
+      'content:trio-strip',
+      'content:diary-pair'
     ])
   })
 })

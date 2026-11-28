@@ -111,17 +111,13 @@ function judgeTexts(
   return { reports, promoteTo }
 }
 
-/** 判读结果落成文档侧的槽位与文字块：绑不到照片的文字块不进文档（I-03 的反面，不留悬空引用） */
-function assemble(
+/** 判读结果落成文档侧的文字块：绑不到照片的文字块不进文档（I-03 的反面，不留悬空引用） */
+function buildTexts(
   pattern: Pattern,
   photos: readonly (PhotoItem | null)[],
   reports: readonly LayoutTextReport[],
   template: Template
-): Omit<PlannedPage & { kind: 'auto' }, 'kind'> {
-  const slots: SlotItem[] = pattern.slots.map((_, index) => {
-    const photo = photos[index]
-    return photo == null ? emptySlot() : { photoId: photo.id, focus: { x: DEFAULT_FOCUS, y: DEFAULT_FOCUS } }
-  })
+): PageText[] {
   const byKey = new Map(reports.map((report) => [report.key, report]))
   const texts: PageText[] = []
   pattern.texts.forEach((spec) => {
@@ -144,7 +140,32 @@ function assemble(
     if (photo == null) return
     texts.push({ key: spec.key, kind: 'photo-description', photoId: photo.id, ...overflow })
   })
-  return { patternId: pattern.id, slots, texts }
+  return texts
+}
+
+/** 单页换版式的复用入口：给定版式与照片，产出文档侧文字块（含降级档位） */
+export function resolvePageTexts(
+  pattern: Pattern,
+  photos: readonly (PhotoItem | null)[],
+  document: ProjectDocument,
+  template: Template,
+  patterns: readonly Pattern[]
+): PageText[] {
+  return buildTexts(pattern, photos, judgeTexts(pattern, photos, template, document, patterns).reports, template)
+}
+
+/** 判读结果落成文档侧的槽位与文字块 */
+function assemble(
+  pattern: Pattern,
+  photos: readonly (PhotoItem | null)[],
+  reports: readonly LayoutTextReport[],
+  template: Template
+): Omit<PlannedPage & { kind: 'auto' }, 'kind'> {
+  const slots: SlotItem[] = pattern.slots.map((_, index) => {
+    const photo = photos[index]
+    return photo == null ? emptySlot() : { photoId: photo.id, focus: { x: DEFAULT_FOCUS, y: DEFAULT_FOCUS } }
+  })
+  return { patternId: pattern.id, slots, texts: buildTexts(pattern, photos, reports, template) }
 }
 
 /** 本页照片占版面积比例（0–1）：重点照片的收益按它加权，与罚项同量纲 */
