@@ -2,6 +2,7 @@ import type { PageSizeKey } from '@shared/domain/constants'
 import { autoLayoutDocument, computeLayout, type LayoutReport } from '@shared/domain/layout/computeLayout'
 import { applyPageSettings, type PageSettingsPatch } from '@shared/domain/layout/pageSettings'
 import { switchPagePattern, type SwitchPageResult } from '@shared/domain/layout/switchPage'
+import { setProjectInfo, toggleStarred, type ProjectInfoPatch } from '@shared/domain/project/info'
 import { removePhotosFromDocument } from '@shared/domain/project/removePhotos'
 import { setExportSettings, setShowPageNumbers } from '@shared/domain/project/settings'
 import type { ExportSettings, ProjectDocument } from '@shared/domain/project/schema'
@@ -138,6 +139,38 @@ export function runSetExportSettings(patch: Partial<ExportSettings>): boolean {
 export function runSetShowPageNumbers(show: boolean): boolean {
   return applyDocumentCommand((document) => setShowPageNumbers(document, show), {
     label: show ? '显示页码' : '隐藏页码'
+  })
+}
+
+/** 项目信息的结果：界面据此区分"没变化"与"名称不合法/封面不存在"（FR-PROJ-06） */
+export type SetProjectInfoOutcome =
+  | { kind: 'applied' }
+  | { kind: 'unchanged' }
+  | { kind: 'refused'; reason: string }
+
+export function runSetProjectInfo(patch: ProjectInfoPatch): SetProjectInfoOutcome {
+  let outcome: SetProjectInfoOutcome = { kind: 'refused', reason: '项目未打开或处于只读状态，无法修改项目信息' }
+  applyDocumentCommand(
+    (document) => {
+      const result = setProjectInfo(document, patch)
+      if (result.kind === 'applied') {
+        outcome = { kind: 'applied' }
+        return result.document
+      }
+      outcome = result.kind === 'unchanged' ? { kind: 'unchanged' } : { kind: 'refused', reason: result.reason }
+      return null
+    },
+    { label: '修改项目信息' }
+  )
+  return outcome
+}
+
+/** 重点标记（FR-PHOTO-05）：撤销栈里的操作名直接说明这次是标记还是取消 */
+export function runToggleStarred(photoId: string): boolean {
+  const session = useProjectSession.getState().session
+  const starred = session?.document.photos.find((photo) => photo.id === photoId)?.starred === true
+  return applyDocumentCommand((document) => toggleStarred(document, photoId), {
+    label: starred ? '取消重点标记' : '标记为重点'
   })
 }
 

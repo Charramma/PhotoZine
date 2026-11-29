@@ -22,6 +22,11 @@ export function revealLastExport(): Promise<{ revealed: boolean }> {
   return window.pz.invoke('export:reveal-last', undefined)
 }
 
+/** 用系统默认程序打开最近一次导出的 PDF（FR-EXPORT-04） */
+export function openLastExport(): Promise<{ opened: boolean; reason?: string }> {
+  return window.pz.invoke('export:open-last', undefined)
+}
+
 export function onExportProgress(handler: (progress: ExportProgress) => void): () => void {
   return window.pz.onEvent('export:progress', handler)
 }

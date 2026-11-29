@@ -1166,6 +1166,50 @@ async function runPreviewChecks(editorSession) {
     }
     record('描述面板按所在页给出容量提示（T5-CAPACITY）', capacityHint.includes('本页约可容纳'), capacityHint)
 
+    // FR-PROJ-06 / FR-PHOTO-05：项目名与重点标记都经唯一写入口落盘
+    await editorSession.evaluate(`(() => {
+      const input = document.querySelector('[data-smoke="project-name-input"]')
+      input.focus()
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(input, '预览项目改名')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    await sleep(200)
+    await editorSession.evaluate(`document.querySelector('[data-smoke="project-name-input"]').blur()`)
+    await waitForSaved(editorSession)
+    const renamedDisk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    const renamedHeader = await editorSession.evaluate(
+      `document.querySelector('[data-smoke="project-name"]')?.textContent ?? ''`
+    )
+    record(
+      '项目名经项目面板写进项目文件并更新顶栏（FR-PROJ-06）',
+      renamedDisk.meta.name === '预览项目改名' && renamedHeader === '预览项目改名',
+      `${renamedDisk.meta.name} · ${renamedHeader}`
+    )
+
+    await editorSession.evaluate(`document.querySelector('[data-smoke="photo-star"]').click()`)
+    await waitForSaved(editorSession)
+    const starredDisk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    const starredPressed = await editorSession.evaluate(
+      `document.querySelector('[data-smoke="photo-star"]').getAttribute('aria-pressed')`
+    )
+    record(
+      '重点标记写入项目文件并反映在行内按钮（FR-PHOTO-05）',
+      starredDisk.photos[0]?.starred === true && starredPressed === 'true',
+      String(starredDisk.photos[0]?.starred)
+    )
+
+    // 版式示意按草稿模板与尺寸派生（FR-LAYOUT-01）
+    const schemeCount = await waitFor(
+      '页面设置展示版式示意',
+      async () => {
+        const count = await editorSession.evaluate(`document.querySelectorAll('[data-smoke="pattern-scheme"]').length`)
+        return count >= 2 ? count : null
+      },
+      8000
+    )
+    record('页面设置按所选模板与尺寸展示版式示意（FR-LAYOUT-01）', schemeCount >= 2, `${schemeCount} 个版式`)
+
     // 版式夹具给出确定的页序列（六个版式各一页），预览断言不依赖自动排版的具体打分
     await callInEditor(editorSession, 'project:close', { root: projectRoot })
     const disk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
@@ -1578,6 +1622,15 @@ async function runExportChecks(editorSession) {
         path.dirname(summary.path) === exportDir &&
         path.basename(summary.path).startsWith('导出项目-'),
       `${summary.pages} 页 · ${summary.quality} · ${path.basename(summary.path)}`
+    )
+
+    const metadataText = await editorSession.evaluate(
+      `document.querySelector('[data-smoke="export-metadata"]')?.innerText.replace(/\\s+/g, ' ') ?? ''`
+    )
+    record(
+      '导出前展示将写入的 PDF 元数据并声明不含 GPS 与源路径（FR-EXPORT-05）',
+      metadataText.includes('导出项目') && metadataText.includes('PhotoZine') && metadataText.includes('不含 GPS'),
+      metadataText.slice(0, 120)
     )
 
     const coverOff = await editorSession.evaluate(

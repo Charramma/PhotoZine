@@ -12,7 +12,7 @@ import {
 } from '@shared/ipc/contract'
 import { cancelPhotoImport, runPhotoImport } from './image/importJobs'
 import { cancelDerivedEnsure, runDerivedEnsure } from './image/derivedJobs'
-import { cancelExport, defaultExportTarget, revealLastExport, runExport } from './export/exportPdf'
+import { cancelExport, defaultExportTarget, openLastExport, revealLastExport, runExport } from './export/exportPdf'
 import { closeProject, createProject, isProjectOpen, lookupProjectRoot, openProject, requireWriteAccess, saveProject } from './fs/projectStore'
 import { clearProjectCache, measureProject } from './fs/projectCache'
 import { deleteProject } from './fs/projectDelete'
@@ -264,6 +264,8 @@ export function registerIpcHandlers(): void {
   handle('export:cancel', ({ requestId }) => ({ cancelled: cancelExport(requestId) }))
 
   handle('export:reveal-last', () => ({ revealed: revealLastExport() }))
+
+  handle('export:open-last', () => openLastExport())
 
   // 渲染进程的异常与关键操作上报（FR-EDIT-04）；诊断包由用户显式导出，绝不自动发送
   handle('diag:report', ({ level, message, context }) => recordDiagnostic(level, message, context))

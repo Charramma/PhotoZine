@@ -9,6 +9,7 @@ import { PageSettingsPanel } from '../components/PageSettingsPanel'
 import { PhotoImportPanel } from '../components/PhotoImportPanel'
 import { PhotoList } from '../components/PhotoList'
 import { PreviewPanel } from '../components/PreviewPanel'
+import { ProjectInfoPanel } from '../components/ProjectInfoPanel'
 import { useProjectSession } from '../store/projectSession'
 import styles from './EditorView.module.css'
 
@@ -107,6 +108,10 @@ export function EditorView() {
       </main>
 
       <aside className={styles.side}>
+        <section className={styles.panel}>
+          <ProjectInfoPanel />
+        </section>
+
         <section className={styles.panel}>
           <PageSettingsPanel />
         </section>

@@ -1,0 +1,39 @@
+.item {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+}
+
+.page {
+  position: relative;
+  display: block;
+  width: 52px;
+  border: 1px solid var(--pz-ui-border);
+  border-radius: 2px;
+  background: var(--pz-ui-surface);
+}
+
+.slot {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid var(--pz-ui-border);
+  background: var(--pz-ui-placeholder);
+}
+
+.text {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 1px;
+  background: var(--pz-ui-border);
+}
+
+.name {
+  max-width: 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--pz-ui-muted);
+  text-align: center;
+}

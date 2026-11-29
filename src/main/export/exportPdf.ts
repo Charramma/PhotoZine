@@ -1,6 +1,7 @@
 import { access, mkdir, rename, rm, statfs, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { EXPORT_PIPELINE, PROJECT_DIRS } from '@shared/domain/constants'
+import { pdfMetadata } from '@shared/domain/export/metadata'
 import { choosePrintTier, printNeedPxByPhoto } from '@shared/domain/export/printTiers'
 import { estimateExportBytes, exportPages } from '@shared/domain/export/summary'
 import { defaultExportFileName } from '@shared/domain/export/naming'
@@ -249,11 +250,12 @@ async function execute(
       }
     }
 
-    merged.setTitle(document.meta.name)
-    merged.setAuthor('PhotoZine')
-    merged.setSubject(document.meta.subtitle)
-    merged.setCreator('PhotoZine')
-    merged.setProducer('PhotoZine')
+    const metadata = pdfMetadata(document)
+    merged.setTitle(metadata.title)
+    merged.setAuthor(metadata.author)
+    merged.setSubject(metadata.subject)
+    merged.setCreator(metadata.creator)
+    merged.setProducer(metadata.producer)
     const bytes = await merged.save()
     const fonts = await inspectPdfFonts(bytes)
     if (fonts.unembedded.length > 0 || fonts.foreign.length > 0) {
@@ -311,4 +313,11 @@ export function revealLastExport(): boolean {
   if (lastExportPath === null) return false
   shell.showItemInFolder(lastExportPath)
   return true
+}
+
+/** 用系统默认程序打开最近一次成功导出的 PDF（FR-EXPORT-04）；错误文本交给调用方转成中文提示 */
+export async function openLastExport(): Promise<{ opened: boolean; reason?: string }> {
+  if (lastExportPath === null) return { opened: false }
+  const error = await shell.openPath(lastExportPath)
+  return error === '' ? { opened: true } : { opened: false, reason: error }
 }

@@ -11,8 +11,10 @@ import {
   runRedo,
   runRemovePhotos,
   runSetExportSettings,
+  runSetProjectInfo,
   runSetShowPageNumbers,
   runSwitchPagePattern,
+  runToggleStarred,
   runUndo
 } from './documentCommands'
 import { useProjectSession } from './projectSession'
@@ -201,6 +203,80 @@ describe('runSetShowPageNumbers', () => {
     open(makeDocument())
 
     expect(runSetShowPageNumbers(true)).toBe(false)
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+})
+
+describe('runSetProjectInfo', () => {
+  it('改项目名与副标题并写盘，可撤销', () => {
+    const initial = makeDocument()
+    open(initial)
+
+    const outcome = runSetProjectInfo({ name: '秋日纪行', subtitle: '十月的海边' })
+
+    expect(outcome.kind).toBe('applied')
+    expect(session()?.document.meta.name).toBe('秋日纪行')
+    expect(session()?.document.meta.subtitle).toBe('十月的海边')
+    expect(requestSave).toHaveBeenCalledTimes(1)
+
+    expect(runUndo()).toBe(true)
+    expect(session()?.document).toBe(initial)
+  })
+
+  it('项目名不合法时交回原因，不写盘', () => {
+    open(makeDocument())
+
+    const outcome = runSetProjectInfo({ name: '   ' })
+
+    expect(outcome.kind).toBe('refused')
+    if (outcome.kind === 'refused') expect(outcome.reason).toContain('项目名')
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+
+  it('值没变时返回 unchanged，不写盘', () => {
+    open(makeDocument())
+
+    expect(runSetProjectInfo({ name: makeDocument().meta.name })).toEqual({ kind: 'unchanged' })
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+
+  it('只读会话拒绝写入', () => {
+    open(makeDocument(), '该项目已在别处打开')
+
+    expect(runSetProjectInfo({ name: '新名字' }).kind).toBe('refused')
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+})
+
+describe('runToggleStarred', () => {
+  it('标记与取消都经唯一写入口落盘，操作名说明方向', () => {
+    open(makeDocument())
+    const target = session()?.document.photos[0]
+    if (target === undefined) throw new Error('夹具没有产出照片')
+
+    expect(runToggleStarred(target.id)).toBe(true)
+    expect(session()?.document.photos[0]?.starred).toBe(true)
+    expect(requestSave).toHaveBeenCalledTimes(1)
+
+    requestSave.mockReset()
+    expect(runToggleStarred(target.id)).toBe(true)
+    expect(session()?.document.photos[0]?.starred).toBeUndefined()
+    expect(requestSave).toHaveBeenCalledTimes(1)
+  })
+
+  it('照片不存在时不算改动，不写盘', () => {
+    open(makeDocument())
+
+    expect(runToggleStarred('ffffffff-ffff-4fff-8fff-ffffffffffff')).toBe(false)
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+
+  it('只读会话拒绝标记', () => {
+    open(makeDocument(), '该项目已在别处打开')
+    const target = session()?.document.photos[0]
+    if (target === undefined) throw new Error('夹具没有产出照片')
+
+    expect(runToggleStarred(target.id)).toBe(false)
     expect(requestSave).not.toHaveBeenCalled()
   })
 })

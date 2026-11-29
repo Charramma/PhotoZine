@@ -156,6 +156,34 @@
   visibility: hidden;
 }
 
+/* 重点标记（FR-PHOTO-05）：未标记时低存在感，标记后由文字色强调 */
+.star {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--pz-ui-muted);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.star:hover:not(:disabled) {
+  border-color: var(--pz-ui-border);
+  color: var(--pz-ui-text);
+}
+
+.starOn {
+  color: var(--pz-ui-text);
+}
+
+.star:disabled {
+  visibility: hidden;
+}
+
 .order {
   flex: none;
   width: 26px;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EXPORT_QUALITY, EXPORT_QUALITY_LABELS, type ExportQuality } from '@shared/domain/constants'
+import { pdfMetadata } from '@shared/domain/export/metadata'
 import { summarizeExport, type ExportSummary } from '@shared/domain/export/summary'
 import type { Template } from '@shared/domain/template/schema'
 import { userReason } from '@shared/domain/userError'
@@ -8,6 +9,7 @@ import {
   cancelExport,
   getDefaultExportTarget,
   onExportProgress,
+  openLastExport,
   pickExportPath,
   revealLastExport,
   startExport
@@ -56,13 +58,17 @@ export function ExportDialog({ open, template, onClose }: ExportDialogProps) {
   const stopProgressRef = useRef<(() => void) | null>(null)
   const [target, setTarget] = useState<string | null>(null)
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
+  const [fileError, setFileError] = useState<string | null>(null)
 
   const working = phase.kind === 'working'
 
   useEffect(() => {
     const dialog = dialogRef.current
     if (dialog === null) return
-    if (open && !dialog.open) dialog.showModal()
+    if (open && !dialog.open) {
+      dialog.showModal()
+      setFileError(null)
+    }
     if (!open && dialog.open) dialog.close()
   }, [open])
 
@@ -96,6 +102,9 @@ export function ExportDialog({ open, template, onClose }: ExportDialogProps) {
     if (document === undefined) return null
     return summarizeExport(document, template, session?.missingPhotoIds ?? [])
   }, [document, template, session?.missingPhotoIds])
+
+  // 与主进程写进 PDF 的那一份同源（FR-EXPORT-05），导出前就能确认实际会写什么
+  const metadata = useMemo(() => (document === undefined ? null : pdfMetadata(document)), [document])
 
   const pages = document?.pages ?? []
   const hasCover = pages.some(
@@ -137,6 +146,11 @@ export function ExportDialog({ open, template, onClose }: ExportDialogProps) {
 
   const cancel = useCallback(() => {
     if (requestRef.current !== null) void cancelExport(requestRef.current)
+  }, [])
+
+  const openFile = useCallback(async (): Promise<void> => {
+    const outcome = await openLastExport()
+    setFileError(outcome.opened ? null : '系统里没有能打开 PDF 的程序，可以改用「打开所在文件夹」')
   }, [])
 
   const close = useCallback(() => {
@@ -235,6 +249,31 @@ export function ExportDialog({ open, template, onClose }: ExportDialogProps) {
             </div>
           </dl>
 
+          {metadata !== null && (
+            <section className={styles.metadata} data-smoke="export-metadata">
+              <h3>将写入的 PDF 元数据</h3>
+              <dl>
+                <div>
+                  <dt>标题</dt>
+                  <dd>{metadata.title}</dd>
+                </div>
+                <div>
+                  <dt>副标题</dt>
+                  <dd>{metadata.subject === '' ? '（空）' : metadata.subject}</dd>
+                </div>
+                <div>
+                  <dt>作者</dt>
+                  <dd>{metadata.author}</dd>
+                </div>
+                <div>
+                  <dt>生产者</dt>
+                  <dd>{metadata.producer}</dd>
+                </div>
+              </dl>
+              <p className={styles.muted}>不含 GPS、源文件路径与拍摄设备信息。</p>
+            </section>
+          )}
+
           {summary.warnings.length > 0 && (
             <ul className={styles.warnings} data-smoke="export-warnings">
               {summary.warnings.map((warning) => (
@@ -280,6 +319,9 @@ export function ExportDialog({ open, template, onClose }: ExportDialogProps) {
           <footer className={styles.footer}>
             {phase.kind === 'done' ? (
               <>
+                <button type="button" onClick={() => void openFile()} data-smoke="export-open-file">
+                  用默认程序打开
+                </button>
                 <button
                   type="button"
                   onClick={() => void revealLastExport()}
@@ -312,6 +354,12 @@ export function ExportDialog({ open, template, onClose }: ExportDialogProps) {
               </>
             )}
           </footer>
+
+          {fileError !== null && (
+            <p className={styles.error} role="alert" data-smoke="export-open-error">
+              {fileError}
+            </p>
+          )}
         </>
       )}
     </dialog>

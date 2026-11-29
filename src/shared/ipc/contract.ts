@@ -422,6 +422,11 @@ export const invokeContract = {
     input: z.void(),
     output: z.object({ revealed: z.boolean() })
   },
+  /** 用系统默认程序打开最近一次成功导出的 PDF（FR-EXPORT-04），同样不接受任意路径 */
+  'export:open-last': {
+    input: z.void(),
+    output: z.object({ opened: z.boolean(), reason: z.string().optional() })
+  },
   'photo:import': {
     input: photoImportInputSchema,
     output: photoImportResultSchema

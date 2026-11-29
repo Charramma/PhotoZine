@@ -3,9 +3,11 @@ import type { PageSizeKey } from '@shared/domain/constants'
 import { userReason } from '@shared/domain/userError'
 import type { TemplateSummary } from '@shared/ipc/contract'
 import { getTemplate, listTemplates } from '../api/template'
+import { useTemplate } from '../hooks/useTemplate'
 import { runApplyPageSettings, runSetShowPageNumbers } from '../store/documentCommands'
 import { useProjectSession } from '../store/projectSession'
 import { ConfirmDialog } from './ConfirmDialog'
+import { PatternScheme } from './PatternScheme'
 import styles from './PageSettingsPanel.module.css'
 
 /** 页面尺寸的中文写法只在这里出现，模板与常量仍只用稳定键（FR-LAYOUT-04） */
@@ -34,6 +36,9 @@ export function PageSettingsPanel() {
   const [draftPageSize, setDraftPageSize] = useState<PageSizeKey>('A4-portrait')
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
+
+  // 版式示意直接读草稿模板的版式几何（FR-LAYOUT-01）；没选模板时不发无意义的 IPC
+  const { template: draftTemplate } = useTemplate(draftTemplateId === '' ? undefined : draftTemplateId)
 
   // 清单属于"随包资产"，与项目无关；有会话时取一次即可
   useEffect(() => {
@@ -69,6 +74,10 @@ export function PageSettingsPanel() {
     [summaries, draftTemplateId]
   )
   const sizes = useMemo(() => draftSummary?.pageSizes ?? [], [draftSummary])
+  const patterns = useMemo(
+    () => (draftTemplate?.patterns ?? []).filter((pattern) => pattern.pageSize === draftPageSize),
+    [draftTemplate, draftPageSize]
+  )
 
   // 换到不支持当前尺寸的模板时，落到它声明的第一个尺寸（与领域层的回落口径一致）
   useEffect(() => {
@@ -181,6 +190,17 @@ export function PageSettingsPanel() {
         />
         显示页码
       </label>
+
+      {patterns.length > 0 && (
+        <div className={styles.patterns}>
+          <span className={styles.patternsLabel}>版式</span>
+          <div className={styles.patternGrid}>
+            {patterns.map((pattern) => (
+              <PatternScheme key={pattern.id} pattern={pattern} pageSize={draftPageSize} />
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className={styles.row}>
         <button

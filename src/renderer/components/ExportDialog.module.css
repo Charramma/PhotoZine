@@ -107,6 +107,55 @@
   gap: 4px;
 }
 
+/* 导出前可见的 PDF 元数据（FR-EXPORT-05）：只读展示，与主进程写入同源 */
+.metadata {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--pz-ui-border);
+  border-radius: var(--pz-ui-radius);
+}
+
+.metadata h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pz-ui-muted);
+  letter-spacing: 0.02em;
+}
+
+.metadata dl {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.metadata dl > div {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.metadata dt {
+  color: var(--pz-ui-muted);
+}
+
+.metadata dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.metadata p {
+  margin: 0;
+}
+
+.error {
+  margin: 0;
+  color: var(--pz-ui-fail);
+  font-size: 13px;
+}
+
 .progress {
   display: grid;
   gap: 6px;

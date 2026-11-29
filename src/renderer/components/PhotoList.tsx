@@ -32,7 +32,7 @@ import { userReason } from '@shared/domain/userError'
 import { pzfileUrl } from '@shared/fs/pzfileUrl'
 import { cancelDerived, ensureThumbnails, onDerivedProgress } from '../api/derived'
 import { useTemplate } from '../hooks/useTemplate'
-import { applyDocumentCommand, runRemovePhotos } from '../store/documentCommands'
+import { applyDocumentCommand, runRemovePhotos, runToggleStarred } from '../store/documentCommands'
 import { useEditorUi } from '../store/editorUi'
 import { useProjectSession } from '../store/projectSession'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -217,8 +217,11 @@ export function PhotoList() {
     setPendingSort(null)
   }, [pendingSort, photos])
 
-  const removeConfirmed = useCallback((): void => {
-    const target = pendingRemove
+  const toggleStar = useCallback((photo: PhotoItem): void => {
+    runToggleStarred(photo.id)
+  }, [])
+
+  const removeConfirmed = useCallback((): void => {    const target = pendingRemove
     setPendingRemove(null)
     if (target === null) return
     if (template === null) {
@@ -313,6 +316,7 @@ export function PhotoList() {
                   writable={writable}
                   thumbVersion={thumbVersion}
                   onSelect={selectPhoto}
+                  onToggleStar={toggleStar}
                   onRemove={setPendingRemove}
                 />
               )
@@ -387,11 +391,12 @@ interface RowProps {
   writable: boolean
   thumbVersion: number
   onSelect(photoId: string): void
+  onToggleStar(photo: PhotoItem): void
   onRemove(photo: PhotoItem): void
 }
 
 function PhotoRow(props: RowProps) {
-  const { photo, index, top, selected, missing, pageCount, dragging, insertTarget, writable, thumbVersion, onSelect, onRemove } =
+  const { photo, index, top, selected, missing, pageCount, dragging, insertTarget, writable, thumbVersion, onSelect, onToggleStar, onRemove } =
     props
   const drag = useDraggable({ id: photo.id, disabled: !writable })
   const drop = useDroppable({ id: index, disabled: !writable })
@@ -426,6 +431,20 @@ function PhotoRow(props: RowProps) {
       />
       <button type="button" className={styles.pick} onClick={() => onSelect(photo.id)} aria-pressed={selected} data-smoke="photo-pick">
         <RowBody photo={photo} index={index} missing={missing} pageCount={pageCount} thumbVersion={thumbVersion} />
+      </button>
+      <button
+        type="button"
+        className={[styles.star, photo.starred === true && styles.starOn].filter(Boolean).join(' ')}
+        onClick={() => onToggleStar(photo)}
+        disabled={!writable}
+        aria-pressed={photo.starred === true}
+        aria-label={
+          photo.starred === true ? `取消「${photo.fileName}」的重点标记` : `把「${photo.fileName}」标记为重点`
+        }
+        title={photo.starred === true ? '取消重点标记' : '标记为重点'}
+        data-smoke="photo-star"
+      >
+        ★
       </button>
       <button
         type="button"

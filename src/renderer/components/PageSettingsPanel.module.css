@@ -27,6 +27,22 @@
   font-size: 13px;
 }
 
+/* 版式示意：只表达"这一页有几块图、文字在哪"，不承载交互 */
+.patterns {
+  display: grid;
+  gap: 6px;
+}
+
+.patternsLabel {
+  font-size: 13px;
+}
+
+.patternGrid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
 .row {
   display: flex;
   align-items: center;
