@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { THUMBNAIL, IMAGE_PIPELINE } from '@shared/domain/constants'
 import { writeFakeHeic, writeSample } from './__fixtures__/samples'
-import { scaleToFitMaxPixels, writeHeicDerived, writeThumbnail } from './derive'
+import { scaleToFitMaxPixels, primaryImageIndex, writeHeicDerived, writeThumbnail } from './derive'
 import { sharp } from './sharpRuntime'
 
 /** 派生图的正确性用真实编码结果度量，不靠 mock 断言（AGENTS.md §7.1） */
@@ -92,6 +92,31 @@ describe('writeHeicDerived', () => {
     ).rejects.toThrowError()
 
     expect(await readdir(out)).toEqual([])
+  })
+})
+
+describe('primaryImageIndex', () => {
+  it('多图容器取面积最大的顶层图（Live Photo 的辅助图只会更小）', () => {
+    expect(
+      primaryImageIndex([
+        { width: 100, height: 100 },
+        { width: 400, height: 300 },
+        { width: 200, height: 200 }
+      ])
+    ).toBe(1)
+  })
+
+  it('面积相同取先出现的，结果可复现', () => {
+    expect(
+      primaryImageIndex([
+        { width: 200, height: 100 },
+        { width: 100, height: 200 }
+      ])
+    ).toBe(0)
+  })
+
+  it('空容器回落到 0，由解码层给出"没有图片"的错误', () => {
+    expect(primaryImageIndex([])).toBe(0)
   })
 })
 

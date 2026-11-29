@@ -6,6 +6,7 @@ import { templateSchema } from '@shared/domain/template/schema'
 import editorialWhiteJson from '../../../resources/templates/editorial-white.json'
 import {
   applyDocumentCommand,
+  runApplyPageSettings,
   runAutoLayout,
   runRedo,
   runRemovePhotos,
@@ -204,8 +205,46 @@ describe('runSetShowPageNumbers', () => {
   })
 })
 
-describe('runSwitchPagePattern', () => {
-  it('把正文页换成同尺寸的另一版式，改动即锁定并写盘', () => {
+describe('runApplyPageSettings', () => {
+  it('只改页码时只动 layout 并写盘', () => {
+    open(makeDocument())
+
+    const outcome = runApplyPageSettings({ showPageNumbers: false }, template)
+
+    expect(outcome.kind).toBe('applied')
+    expect(session()?.document.layout.showPageNumbers).toBe(false)
+    expect(requestSave).toHaveBeenCalledTimes(1)
+  })
+
+  it('换尺寸重排未锁定页并写盘', () => {
+    open(makeDocument())
+    runAutoLayout(template)
+    requestSave.mockReset()
+
+    const outcome = runApplyPageSettings({ pageSize: 'A4-landscape' }, template)
+
+    expect(outcome.kind).toBe('applied')
+    expect(session()?.document.layout.pageSize).toBe('A4-landscape')
+    expect(session()?.document.pages.every((page) => page.locked === false)).toBe(true)
+    expect(requestSave).toHaveBeenCalledTimes(1)
+  })
+
+  it('值没变时返回 unchanged 且不写盘', () => {
+    open(makeDocument())
+
+    expect(runApplyPageSettings({ pageSize: 'A4-portrait' }, template)).toEqual({ kind: 'unchanged' })
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+
+  it('只读会话拒绝写入', () => {
+    open(makeDocument(), '该项目已在别处打开')
+
+    expect(runApplyPageSettings({ showPageNumbers: false }, template).kind).toBe('refused')
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+})
+
+describe('runSwitchPagePattern', () => {  it('把正文页换成同尺寸的另一版式，改动即锁定并写盘', () => {
     open(makeDocument())
     runAutoLayout(template)
     requestSave.mockReset()

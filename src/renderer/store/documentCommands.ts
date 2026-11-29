@@ -1,4 +1,6 @@
+import type { PageSizeKey } from '@shared/domain/constants'
 import { autoLayoutDocument, computeLayout, type LayoutReport } from '@shared/domain/layout/computeLayout'
+import { applyPageSettings, type PageSettingsPatch } from '@shared/domain/layout/pageSettings'
 import { switchPagePattern, type SwitchPageResult } from '@shared/domain/layout/switchPage'
 import { removePhotosFromDocument } from '@shared/domain/project/removePhotos'
 import { setExportSettings, setShowPageNumbers } from '@shared/domain/project/settings'
@@ -137,4 +139,41 @@ export function runSetShowPageNumbers(show: boolean): boolean {
   return applyDocumentCommand((document) => setShowPageNumbers(document, show), {
     label: show ? '显示页码' : '隐藏页码'
   })
+}
+
+/** 页面设置结果（FR-LAYOUT-04）：界面据此说清"重排了多少页、有没有锁定页被解开" */
+export type ApplyPageSettingsOutcome =
+  | {
+      kind: 'applied'
+      report: LayoutReport
+      releasedPages: number
+      switchedPageSize: PageSizeKey | null
+    }
+  | { kind: 'unchanged' }
+  | { kind: 'refused'; reason: string }
+
+/**
+ * 模板/尺寸/页码的统一写入口：尺寸与模板变更会对未锁定页重排（锁定页在仍成立时保持原样），
+ * 页面几何、照片分配与页码开关都只经这一处落进文档（D-20）。
+ */
+export function runApplyPageSettings(patch: PageSettingsPatch, template: Template): ApplyPageSettingsOutcome {
+  let outcome: ApplyPageSettingsOutcome = { kind: 'refused', reason: '项目未打开或处于只读状态，无法修改页面设置' }
+  applyDocumentCommand(
+    (document) => {
+      const result = applyPageSettings(document, patch, template, () => crypto.randomUUID())
+      if (result.kind === 'applied') {
+        outcome = {
+          kind: 'applied',
+          report: result.report,
+          releasedPages: result.releasedPages,
+          switchedPageSize: result.switchedPageSize
+        }
+        return result.document
+      }
+      outcome = result.kind === 'unchanged' ? { kind: 'unchanged' } : { kind: 'refused', reason: result.reason }
+      return null
+    },
+    { label: '修改页面设置' }
+  )
+  return outcome
 }

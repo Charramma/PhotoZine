@@ -292,7 +292,7 @@ async function stageOne(
     const metadata = await readSourceMetadata(sourceFile)
 
     let geometry: PhotoGeometry
-    // HEIC 通路保留但暂不放行（总体设计稿 §10.1 挂账 T3-HEIC）：准入表翻开前，`hashOne` 已在阶段 1 拦下 `.heic`
+    // HEIC：解码产物先落暂存区，整批提交时才进 derived/heic/；解码失败只隔离这一张（§5、FR-PHOTO-01）
     if (format === 'heic') {
       const stagedDecoded = path.join(staging, `${photoId}.decoded.jpg`)
       const derived = await writeHeicDerived(stagedOriginal, {

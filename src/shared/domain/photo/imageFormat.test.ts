@@ -58,15 +58,15 @@ describe('sniffImageFormat', () => {
 })
 
 describe('导入准入', () => {
-  it('HEIC 认得出来但 M1 不放行，提示要说清下一步（总体设计稿 §10.1 挂账 T3-HEIC）', () => {
-    expect(admissionProblem('heic')).toBe('HEIC 暂不开放导入，可先在手机或系统照片里转成 JPG 再导入')
+  it('四种格式全部放行，HEIC 不再给"转成 JPG"的提示（FR-PHOTO-01）', () => {
+    expect(admissionProblem('heic')).toBeNull()
     expect(admissionProblem('jpeg')).toBeNull()
     expect(admissionProblem('png')).toBeNull()
     expect(admissionProblem('webp')).toBeNull()
   })
 
   it('提示语与选择器扩展名都由放行清单派生，不与准入表分叉', () => {
-    expect(SUPPORTED_FORMAT_HINT).toBe('JPG/JPEG、PNG、WebP')
-    expect(PICKABLE_EXTENSIONS).toEqual(['jpg', 'jpeg', 'png', 'webp'])
+    expect(SUPPORTED_FORMAT_HINT).toBe('JPG/JPEG、PNG、WebP、HEIC')
+    expect(PICKABLE_EXTENSIONS).toEqual(['jpg', 'jpeg', 'png', 'webp', 'heic'])
   })
 })

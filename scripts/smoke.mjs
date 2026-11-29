@@ -123,6 +123,30 @@ async function runImportChecks(editorSession) {
       asked.kind ?? asked.failure ?? ''
     )
 
+    const heicHeader = Buffer.alloc(16)
+    heicHeader.writeUInt32BE(24, 0)
+    heicHeader.write('ftyp', 4, 'latin1')
+    heicHeader.write('heic', 8, 'latin1')
+    const fakeHeic = path.join(cameraCard, '实况主图.heic')
+    await writeFile(fakeHeic, Buffer.concat([heicHeader, Buffer.alloc(64, 7)]))
+    const heicResult = await callInEditor(editorSession, 'photo:import', {
+      requestId: randomUUID(),
+      root: projectRoot,
+      files: [fakeHeic],
+      duplicatePolicy: 'ask',
+      existingHashes: []
+    })
+    record(
+      'HEIC 已开放：解码失败只隔离这一张，照片与缓存零残留（FR-PHOTO-01）',
+      heicResult.kind === 'imported' &&
+        heicResult.photos.length === 0 &&
+        heicResult.failures.length === 1 &&
+        String(heicResult.failures[0].reason).includes('HEIC 解码失败') &&
+        (await readdir(path.join(projectRoot, 'photos'))).length === 2 &&
+        (await readdir(path.join(projectRoot, '.tmp'))).length === 0,
+      heicResult.failures?.[0]?.reason ?? heicResult.failure ?? ''
+    )
+
     const saved = await callInEditor(editorSession, 'project:save', {
       root: projectRoot,
       document: { ...opened.project.document, photos }
@@ -1071,6 +1095,62 @@ async function runPreviewChecks(editorSession) {
       emptyLaidOut.pages.length > 1 && emptyLayoutNotice.includes('已排成'),
       `${emptyLaidOut.pages.length} 页 · ${emptyLayoutNotice}`
     )
+
+    // T6-SETTINGS：页面尺寸与页码都经 documentCommands 写入文档，尺寸变更要重排并刷新预览
+    const templateOptions = await editorSession.evaluate(
+      `document.querySelectorAll('[data-smoke="page-template"] option').length`
+    )
+    record('页面设置列出随包模板（FR-LAYOUT-04）', templateOptions >= 2, `${templateOptions} 个模板`)
+
+    const applyPageSize = async (size) => {
+      await editorSession.evaluate(`(() => {
+        const select = document.querySelector('[data-smoke="page-size"]')
+        select.value = '${size}'
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+        document.querySelector('[data-smoke="page-apply"]').click()
+      })()`)
+      await waitFor(
+        '页面设置确认框出现',
+        async () => ((await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]') !== null`)) ? true : null)
+      )
+      await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]').click()`)
+      const text = await waitFor(
+        '页面设置应用完成',
+        async () => {
+          const notice = await editorSession.evaluate(`document.querySelector('[data-smoke="page-settings-notice"]')?.textContent ?? ''`)
+          return notice.includes('已排成') ? notice : null
+        },
+        15000
+      )
+      await waitForSaved(editorSession)
+      return text
+    }
+
+    const landscapeNotice = await applyPageSize('A4-landscape')
+    const landscapeDisk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    const landscapeWidth = await editorSession.evaluate(`(() => {
+      const page = document.querySelector('[data-smoke="preview-page"] .pz-page')
+      return page === null ? 0 : parseFloat(getComputedStyle(page).width)
+    })()`)
+    record(
+      '切到 A4 横版：文档落盘、页面重排、预览按 297mm 出框',
+      landscapeDisk.layout.pageSize === 'A4-landscape' &&
+        landscapeDisk.pages.every((page) => page.patternId.endsWith('-landscape')) &&
+        Math.abs(landscapeWidth - 297 * (96 / 25.4)) < 0.6 &&
+        landscapeNotice.includes('Ctrl+Z'),
+      `${landscapeDisk.pages.length} 页 · ${landscapeWidth.toFixed(1)}px · ${landscapeNotice}`
+    )
+
+    await applyPageSize('A4-portrait')
+    const portraitDisk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    record('切回 A4 纵版：版面与落盘同步恢复', portraitDisk.layout.pageSize === 'A4-portrait')
+
+    await editorSession.evaluate(`document.querySelector('[data-smoke="page-numbers"]').click()`)
+    await waitForSaved(editorSession)
+    const numbersOff = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    record('页码开关经唯一写入口落盘', numbersOff.layout.showPageNumbers === false)
+    await editorSession.evaluate(`document.querySelector('[data-smoke="page-numbers"]').click()`)
+    await waitForSaved(editorSession)
 
     // T5-CAPACITY：描述面板按照片所在页给出"本页约可容纳 N 字"（封面页没有描述块，逐张找到有容量的那张）
     const rowCount = await editorSession.evaluate(`document.querySelectorAll('[data-photo-index]').length`)

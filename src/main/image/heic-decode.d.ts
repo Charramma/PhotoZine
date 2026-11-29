@@ -15,5 +15,23 @@ declare module 'heic-decode' {
     buffer: Uint8Array
   }
 
-  export default function decodeHeic(options: HeicDecodeOptions): Promise<HeicDecoded>
+  /** 容器里的一张顶层图：先看尺寸，确定主图后再解像素 */
+  export interface HeicImageHandle {
+    width: number
+    height: number
+    decode(): Promise<HeicDecoded>
+  }
+
+  /** `all` 返回的数组带一个释放句柄：用完必须 `dispose()`，否则 wasm 侧会留着图 */
+  export interface HeicAllImages extends Array<HeicImageHandle> {
+    dispose(): void
+  }
+
+  interface DecodeHeic {
+    (options: HeicDecodeOptions): Promise<HeicDecoded>
+    all(options: HeicDecodeOptions): Promise<HeicAllImages>
+  }
+
+  const decodeHeic: DecodeHeic
+  export default decodeHeic
 }

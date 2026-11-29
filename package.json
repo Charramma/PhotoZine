@@ -13,6 +13,9 @@
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run",
     "smoke": "electron-vite build && node scripts/smoke.mjs",
+    "smoke:packaged": "node scripts/smoke.mjs --packaged",
+    "dist": "electron-vite build && electron-builder",
+    "dist:dir": "electron-vite build && electron-builder --dir",
     "proof": "electron-vite build && node scripts/layoutProof.mjs",
     "fonts": "node scripts/build-fonts.mjs",
     "check": "npm run typecheck && npm run lint && npm run test"
@@ -36,6 +39,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "eslint": "^10.15.0",
     "eslint-plugin-react-hooks": "^7.1.1",

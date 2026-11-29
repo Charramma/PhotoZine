@@ -1,9 +1,11 @@
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { TEMPLATES_DIR } from '../appResources'
+import { supportedPageSizes } from '@shared/domain/layout/pageSettings'
 import type { Issue, PatternLookup, PatternSpec } from '@shared/domain/project/invariants'
 import { templateSchema, type Pattern, type Template } from '@shared/domain/template/schema'
 import { validateTemplate } from '@shared/domain/template/validate'
+import type { TemplateSummary } from '@shared/ipc/contract'
+import { TEMPLATES_DIR } from '../appResources'
 
 /**
  * 模板注册表（总体设计稿 D-08）：读 `resources/templates/*.json` → 契约解析 → 静态校验 → 内存表。
@@ -99,6 +101,18 @@ function requiredRegistry(): TemplateRegistry {
 
 export function getTemplate(id: string): Template | undefined {
   return requiredRegistry().templates.get(id)
+}
+
+/**
+ * 模板清单（FR-LAYOUT-04）：可用尺寸由该模板的版式派生，不落第二份清单（§4.1）。
+ * 只暴露身份与尺寸，全量配置仍按 id 单独取。
+ */
+export function listTemplates(): TemplateSummary[] {
+  return [...requiredRegistry().templates.values()].map((template) => ({
+    id: template.id,
+    name: template.name,
+    pageSizes: supportedPageSizes(template)
+  }))
 }
 
 /** 版式声明投影给不变式校验器（I-04 与 I-08 只用到这三个数） */

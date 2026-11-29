@@ -17,7 +17,7 @@ import { closeProject, createProject, isProjectOpen, lookupProjectRoot, openProj
 import { clearProjectCache, measureProject } from './fs/projectCache'
 import { deleteProject } from './fs/projectDelete'
 import { grantPzfileRoot, revokePzfileRoot } from './fs/pzfile'
-import { getTemplate, patternLookupForTemplate } from './templates/registry'
+import { getTemplate, listTemplates, patternLookupForTemplate } from './templates/registry'
 import {
   closePrintWindow,
   createPrintWindow,
@@ -113,6 +113,8 @@ export function registerIpcHandlers(): void {
   })
 
   handle('template:get', ({ id }) => ({ template: getTemplate(id) ?? null }))
+
+  handle('template:list', () => ({ templates: listTemplates() }))
 
   handle('dialog:pick-project-folder', async () => {
     const picked = await askOpenDialog({

@@ -1,10 +1,10 @@
 # 依赖
 node_modules/
 
-# 构建产物：electron-vite 的 out/、发布包的 dist/ 与 release/（electron-builder）
+# 构建产物：electron-vite 的 out/、发布包的 dist/ 与 release*/（electron-builder；release-check 用于换目录验证）
 out/
 dist/
-release/
+release*/
 
 # 增量编译与缓存
 *.tsbuildinfo

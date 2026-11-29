@@ -5,6 +5,7 @@ import { getAppInfo } from '../api/app'
 import { closePrintWindow, onPrintWindowReady, openPrintWindow } from '../api/print'
 import { DescriptionEditor } from '../components/DescriptionEditor'
 import { EditorTopBar } from '../components/EditorTopBar'
+import { PageSettingsPanel } from '../components/PageSettingsPanel'
 import { PhotoImportPanel } from '../components/PhotoImportPanel'
 import { PhotoList } from '../components/PhotoList'
 import { PreviewPanel } from '../components/PreviewPanel'
@@ -106,6 +107,10 @@ export function EditorView() {
       </main>
 
       <aside className={styles.side}>
+        <section className={styles.panel}>
+          <PageSettingsPanel />
+        </section>
+
         <section className={styles.panel} data-smoke="desc-panel">
           <h2 className={styles.panelTitle}>描述</h2>
           <DescriptionEditor />

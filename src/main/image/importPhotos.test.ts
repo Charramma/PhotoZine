@@ -215,15 +215,19 @@ describe('逐个失败，不阻断整批', () => {
     expect(await namesOf(path.join(root, PROJECT_DIRS.scratch))).toEqual([])
   })
 
-  it('HEIC 在准入阶段就被拒绝：一个字节也不写（总体设计稿 §10.1 挂账 T3-HEIC）', async () => {
+  it('HEIC 解码失败只隔离这一张：同批其余照片照常导入，项目内零残留（FR-PHOTO-01）', async () => {
+    const good = await writeSample(sources, '正常手机照.jpg', { format: 'jpeg', width: 320, height: 240, seed: 12 })
     const fake = await writeFakeHeic(sources, '实况主图.heic')
 
-    const result = imported(await request([fake]))
+    const result = imported(await request([good, fake]))
 
-    expect(result.photos).toEqual([])
-    expect(result.failures[0]?.reason).toContain('HEIC')
-    expect(await namesOf(path.join(root, PROJECT_DIRS.photos))).toEqual([])
-    expect(await namesOf(path.join(root, PROJECT_DIRS.thumbnails))).toEqual([])
+    expect(result.photos).toHaveLength(1)
+    expect(result.photos[0]?.fileName).toBe('正常手机照.jpg')
+    expect(result.failures).toHaveLength(1)
+    expect(result.failures[0]?.sourceFile).toBe(fake)
+    expect(result.failures[0]?.reason).toContain('HEIC 解码失败')
+    expect(await namesOf(path.join(root, PROJECT_DIRS.photos))).toEqual(['正常手机照.jpg'])
+    expect(await namesOf(path.join(root, PROJECT_DIRS.thumbnails))).toHaveLength(1)
     expect(await namesOf(path.join(root, PROJECT_DIRS.derivedHeic))).toEqual([])
     expect(await namesOf(path.join(root, PROJECT_DIRS.scratch))).toEqual([])
   })

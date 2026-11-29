@@ -44,7 +44,13 @@ describe('随包发布的模板', () => {
       'content:pair-stack',
       'content:trio',
       'content:tall-pair',
-      'content:essay'
+      'content:essay',
+      'cover:cover-full-landscape',
+      'content:hero-side-landscape',
+      'content:pair-stack-landscape',
+      'content:trio-landscape',
+      'content:tall-pair-landscape',
+      'content:essay-landscape'
     ])
   })
 
@@ -58,8 +64,30 @@ describe('随包发布的模板', () => {
       'content:story-page',
       'content:duo-caption',
       'content:trio-strip',
-      'content:diary-pair'
+      'content:diary-pair',
+      'cover:cover-bleed-landscape',
+      'content:journey-full-landscape',
+      'content:story-page-landscape',
+      'content:duo-caption-landscape',
+      'content:trio-strip-landscape',
+      'content:diary-pair-landscape'
     ])
+  })
+
+  it('每份随包模板都同时支持 A4 纵版与横版，且两种尺寸都有页码位置（FR-LAYOUT-04）', async () => {
+    const { templates } = await readTemplates(SHIPPED_DIR)
+    for (const template of templates.values()) {
+      for (const pageSize of ['A4-portrait', 'A4-landscape'] as const) {
+        expect(
+          template.patterns.some((pattern) => pattern.pageSize === pageSize && pattern.role !== 'cover'),
+          `${template.id} 缺少 ${pageSize} 的正文版式`
+        ).toBe(true)
+        expect(
+          template.folio.some((folio) => folio.pageSize === pageSize),
+          `${template.id} 缺少 ${pageSize} 的页码位置`
+        ).toBe(true)
+      }
+    }
   })
 })
 

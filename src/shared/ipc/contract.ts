@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { DERIVED_TIER_NAMES } from '@shared/domain/constants'
+import { DERIVED_TIER_NAMES, PAGE_SIZE_KEYS } from '@shared/domain/constants'
 import { issueSchema } from '@shared/domain/project/invariants'
 import { templateSchema } from '@shared/domain/template/schema'
 import {
@@ -199,6 +199,17 @@ export type PhotoImportProgress = z.infer<typeof photoImportProgressSchema>
 
 /** 模板配置的类型就是模板契约本身，不在传输层再写一份形状（AGENTS.md §5.1） */
 export type { Template } from '@shared/domain/template/schema'
+
+/**
+ * 模板选择界面的清单（FR-LAYOUT-04）：只给身份与**由版式派生**的可用尺寸，
+ * 不另存"模板支持的尺寸"清单（§4.1），界面也不解析模板文件。
+ */
+export const templateSummarySchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  pageSizes: z.array(z.enum(PAGE_SIZE_KEYS))
+})
+export type TemplateSummary = z.infer<typeof templateSummarySchema>
 
 /** 交给打印窗口的一份版面输入：文档快照 + 用哪一档派生图（§6 第 3 步） */
 export const printSnapshotSchema = z.object({
@@ -426,6 +437,11 @@ export const invokeContract = {
   'template:get': {
     input: z.object({ id: z.string().min(1) }),
     output: z.object({ template: templateSchema.nullable() })
+  },
+  /** 模板清单（FR-LAYOUT-04）：只给 id/name 与派生出的可用尺寸，全量配置仍按需单独取 */
+  'template:list': {
+    input: z.void(),
+    output: z.object({ templates: z.array(templateSummarySchema) })
   },
   /** 渲染进程的异常/关键操作上报（FR-EDIT-04）；只进内存环形缓冲，不自动写盘 */
   'diag:report': {

@@ -1,0 +1,53 @@
+.panel {
+  display: grid;
+  gap: 10px;
+}
+
+.title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.field select {
+  width: 100%;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.muted {
+  margin: 0;
+  font-size: 12px;
+  color: var(--pz-ui-muted);
+}
+
+.error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--pz-ui-fail);
+}
+
+.notice {
+  margin: 0;
+  font-size: 13px;
+  color: var(--pz-ui-ok);
+}

@@ -66,6 +66,31 @@ export interface HeicDerived {
   downscaled: boolean
 }
 
+/**
+ * 多图容器（Live Photo、带缩略图/增益图的 HEIF）里挑主图：取面积最大的那一张。
+ * 容器里的辅助图只会更小，主图不保证是第一个（解码器的 `data[0]` 只是容器顺序）。
+ */
+export function primaryImageIndex(sizes: readonly { width: number; height: number }[]): number {
+  let best = 0
+  for (const [index, size] of sizes.entries()) {
+    const current = sizes[best]
+    if (current === undefined || size.width * size.height > current.width * current.height) best = index
+  }
+  return best
+}
+
+/** 解码得到的主图：容器里可能有多张顶层图，先按面积选出主图再解像素 */
+async function decodePrimaryHeic(source: string): Promise<{ width: number; height: number; data: Uint8ClampedArray }> {
+  const images = await decodeHeic.all({ buffer: await readFile(source) })
+  try {
+    const primary = images[primaryImageIndex(images)]
+    if (primary === undefined) throw new Error('HEIF 容器里没有图片')
+    return await primary.decode()
+  } finally {
+    images.dispose()
+  }
+}
+
 /** 解码得到的 RGBA 像素：两处输出各建一条流水线，共用同一块内存，不再复制 */
 function rasterOf(decoded: { width: number; height: number; data: Uint8ClampedArray }): Sharp {
   return sharp(Buffer.from(decoded.data.buffer), {
@@ -81,7 +106,7 @@ export async function writeHeicDerived(
   source: string,
   targets: { decoded: string; thumbnail: string }
 ): Promise<HeicDerived> {
-  const decoded = await decodeHeic({ buffer: await readFile(source) })
+  const decoded = await decodePrimaryHeic(source)
   const geometry = geometryFromDecoded(decoded.width, decoded.height)
   const scale = scaleToFitMaxPixels(geometry.encodedWidth, geometry.encodedHeight)
 

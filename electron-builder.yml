@@ -1,0 +1,31 @@
+# 打包配置（总体设计稿 D-15、§10.1 T13-PACKAGE）
+# 只做"可安装、可启动"的未签名产物；签名步骤需要证书与发布账号，凭据不入库（AGENTS.md §2.2）。
+appId: com.photozine.app
+productName: PhotoZine
+
+directories:
+  output: release
+
+# 运行期只需要构建产物、随包资产与生产依赖；模板/字体跟着 resources/ 进 asar，
+# 与开发态的 appResources 相对路径保持一致（§8.3 要求打包产物里实测可用）。
+files:
+  - out/**/*
+  - resources/**/*
+  - package.json
+
+# 原生依赖不能留在 asar 内：sharp 的 .node 与平台包必须解包后由运行时按路径加载。
+asarUnpack:
+  - node_modules/sharp/**/*
+  - node_modules/@img/**/*
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  artifactName: ${productName}-${version}-setup.${ext}

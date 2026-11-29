@@ -1,11 +1,14 @@
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
+import path from 'node:path'
 
 /**
  * 构建产物 + CDP 的最小驱动（开发期工具共用）。
  *
  * 冒烟（`smoke.mjs`）与版面视觉稿（`layoutProof.mjs`）都必须跑真实产物、走真实 IPC，
  * 这套"起应用、找窗口、在窗口里求值"的管道只留一份（AGENTS.md §2.2）。
+ * 加 `--packaged` 时直接启动 electron-builder 的 win-unpacked 产物，
+ * 用来验证打包后的资源路径与原生依赖（AGENTS.md §8.3、§10.1 T13-PACKAGE）。
  */
 
 const require = createRequire(import.meta.url)
@@ -13,13 +16,17 @@ export const ELECTRON_BIN = require('electron')
 export const SHARP = require('sharp')
 const PORT = 9333
 const DEBUG_BASE = `http://127.0.0.1:${PORT}`
+const PACKAGED_EXE =
+  process.env.PZ_PACKAGED_EXE ?? path.join(process.cwd(), 'release', 'win-unpacked', 'PhotoZine.exe')
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 export function launchApp(cwd = process.cwd()) {
-  return spawn(ELECTRON_BIN, [cwd, `--remote-debugging-port=${PORT}`, '--remote-allow-origins=*'], {
-    stdio: 'inherit'
-  })
+  const debugArgs = [`--remote-debugging-port=${PORT}`, '--remote-allow-origins=*']
+  if (process.argv.includes('--packaged')) {
+    return spawn(PACKAGED_EXE, debugArgs, { stdio: 'inherit' })
+  }
+  return spawn(ELECTRON_BIN, [cwd, ...debugArgs], { stdio: 'inherit' })
 }
 
 /** Windows 下 electron 会派生子进程，只杀父进程会留下窗口（冒烟与视觉稿共用同一套收口） */
