@@ -47,6 +47,8 @@ interface Session {
   diskMtimeMs: number
   /** 磁盘上主文件的身份：`damaged` 表示是回退备份时留下的损坏文本，下次保存先另存供诊断 */
   diskState: 'valid' | 'damaged'
+  /** 上一次成功写入的文档：照片改名的差集由它与新文档算出（总体设计稿 §7） */
+  lastSaved: ProjectDocument
   queue: Promise<unknown>
 }
 
@@ -217,6 +219,7 @@ export async function openProject(root: string, lookupForTemplate: PatternLookup
         : null,
     diskMtimeMs: read.diskMtimeMs,
     diskState: read.diskState,
+    lastSaved: read.document,
     queue: Promise.resolve()
   }
   if (session.lock !== null) {
@@ -317,6 +320,12 @@ export async function saveProject(root: string, document: ProjectDocument): Prom
       ...wanted,
       meta: { ...wanted.meta, updatedAt: new Date().toISOString() }
     }
+
+    // 照片改名先落盘再写 JSON：文件的真名由文档决定，撤销只是把文档换回旧快照，
+    // 下一次保存自然把文件改回去（总体设计稿 §7）
+    const renameFailure = await applyPhotoRenames(session.root, session.lastSaved, persisted)
+    if (renameFailure !== null) return { kind: 'refused', reason: renameFailure }
+
     const currentText = await readTextOrNull(dataFile)
 
     await writeAndSync(stagingFile, JSON.stringify(persisted, null, 2))
@@ -330,8 +339,78 @@ export async function saveProject(root: string, document: ProjectDocument): Prom
 
     session.diskState = 'valid'
     session.diskMtimeMs = (await stat(dataFile).catch(() => null))?.mtimeMs ?? 0
+    session.lastSaved = persisted
     return { kind: 'saved', document: persisted }
   })
+}
+
+/**
+ * 把 `photos/` 改名成新文档要求的样子（FR-PHOTO-04 的文件名）。
+ *
+ * 只处理"同一张照片（id 相同）换了名字"：其余新增、移除都不在这里动 —— 新增由导入写盘，
+ * 移除由关闭项目时的孤儿回收处理（AGENTS.md §5.6）。
+ *
+ * 不做临时名中转：中转期间崩溃会把原图留在临时名下，而打开项目会清理暂存区，等于丢图。
+ * 顺序改名最坏情况是"改了一半"，因此失败时把已改的改回去，让磁盘停在上一份文档对应的状态。
+ * 要交换两张照片的名字，分两步改即可 —— 目标名被占用时这里会明确拒绝，不覆盖任何文件。
+ */
+async function applyPhotoRenames(
+  root: string,
+  previous: ProjectDocument,
+  next: ProjectDocument
+): Promise<string | null> {
+  const before = new Map(previous.photos.map((photo) => [photo.id, photo.fileName]))
+  const plan = next.photos.flatMap((photo) => {
+    const from = before.get(photo.id)
+    return from === undefined || from === photo.fileName ? [] : [{ from, to: photo.fileName }]
+  })
+  if (plan.length === 0) return null
+
+  const storedPath = (fileName: string): string | null =>
+    resolveInRoot(root, `${PROJECT_DIRS.photos}/${fileName}`)
+
+  const done: { from: string; to: string }[] = []
+  const rollback = async (): Promise<void> => {
+    for (const step of done.reverse()) {
+      const source = storedPath(step.to)
+      const target = storedPath(step.from)
+      if (source === null || target === null) continue
+      await rename(source, target).catch(() => undefined)
+    }
+  }
+
+  for (const step of plan) {
+    const source = storedPath(step.from)
+    const target = storedPath(step.to)
+    if (source === null || target === null) {
+      await rollback()
+      return `文件名不合法：${step.to}`
+    }
+    // 只换大小写时目标"存在"指的就是源文件自己，不能当占用
+    const caseOnly = step.from.toLowerCase() === step.to.toLowerCase()
+
+    if (!(await pathExists(source))) {
+      // 上一次写到一半（文件已改名、JSON 没写成）：这次直接接着往下走
+      if (!caseOnly && (await pathExists(target))) {
+        done.push(step)
+        continue
+      }
+      await rollback()
+      return `原图「${step.from}」不在 photos/ 里，无法改名`
+    }
+    if (!caseOnly && (await pathExists(target))) {
+      await rollback()
+      return `photos/ 里已经有「${step.to}」，无法改名`
+    }
+    try {
+      await rename(source, target)
+    } catch (error) {
+      await rollback()
+      return `无法把「${step.from}」改名为「${step.to}」：${userReason(error)}`
+    }
+    done.push(step)
+  }
+  return null
 }
 
 async function writeAndSync(file: string, text: string): Promise<void> {

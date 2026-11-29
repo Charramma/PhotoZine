@@ -154,6 +154,67 @@ async function runImportChecks(editorSession) {
     const onDisk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
     record('导入结果可写入文档契约并原子落盘', saved.kind === 'saved' && onDisk.photos.length === 2, saved.kind ?? saved.failure ?? '')
 
+    // 拖放走的是界面这一侧的通路（dataTransfer.files → webUtils.getPathForFile → 导入），
+    // 落在照片列表上而不是导入条上：旧实现只在那一小块里认拖放，拖到列表上什么都不会发生
+    const droppedFile = path.join(cameraCard, '拖入 样本.jpg')
+    await SHARP({ create: { width: 200, height: 150, channels: 3, background: '#779966' } })
+      .jpeg({ quality: 80 })
+      .toFile(droppedFile)
+    const beforeDrop = (await domOrder(editorSession)).length
+    await dragFileOnto(editorSession, droppedFile, '[data-smoke="photo-list"]')
+    const afterDrop = await waitFor(
+      '拖放后列表出现新照片',
+      async () => {
+        const count = (await domOrder(editorSession)).length
+        return count > beforeDrop ? count : null
+      },
+      20000
+    ).catch(() => beforeDrop)
+    record(
+      '文件拖到窗口任意位置都能导入（FR-PHOTO-01）',
+      afterDrop === beforeDrop + 1,
+      `${beforeDrop} → ${afterDrop} 张`
+    )
+    await waitForSaved(editorSession)
+
+    // FR-PHOTO-04：详情面板改名 —— 文档、列表与 photos/ 三处同时改名，Ctrl+Z 后磁盘也改回来
+    await editorSession.evaluate(
+      `document.querySelector('[data-photo-index="0"]').querySelector('[data-smoke="photo-pick"]').click()`
+    )
+    await sleep(300)
+    const photoDir = path.join(projectRoot, 'photos')
+    // 界面里的文档只认自己拖进来的那张：原名从刚写下的 project.json 取，不从目录列表猜
+    const beforeRename = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    const originalName = beforeRename.photos[0]?.fileName ?? '×'
+    await editorSession.evaluate(
+      `(() => { const input = document.querySelector('[data-smoke="photo-name-input"]'); input.focus(); input.select(); })()`
+    )
+    await editorSession.send('Input.insertText', { text: '海边日落' })
+    await sleep(200)
+    await editorSession.evaluate(`document.querySelector('[data-smoke="photo-name-input"]').blur()`)
+    await waitForSaved(editorSession)
+    const renamed = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    record(
+      '详情面板改名：文档与 photos/ 里的文件同时改掉（FR-PHOTO-04）',
+      renamed.photos[0]?.fileName === '海边日落.jpg' &&
+        (await exists(path.join(photoDir, '海边日落.jpg'))) &&
+        (await exists(path.join(photoDir, originalName))) === false,
+      `${originalName} → ${renamed.photos[0]?.fileName ?? '×'}`
+    )
+
+    await editorSession.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))`
+    )
+    await waitForSaved(editorSession)
+    const undone = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    record(
+      '撤销改名：文档与磁盘同时回到原名（撤销只换文档，文件跟着走）',
+      undone.photos[0]?.fileName === originalName &&
+        (await exists(path.join(photoDir, originalName))) &&
+        (await exists(path.join(photoDir, '海边日落.jpg'))) === false,
+      `${renamed.photos[0]?.fileName ?? '×'} → ${undone.photos[0]?.fileName ?? '×'}`
+    )
+
     const served = await editorSession.evaluate(
       `(async () => { const img = new Image(); img.src = 'pzfile://project/thumbnails/${first?.id}.jpg'; await img.decode(); return img.naturalWidth })()`
     )
@@ -166,6 +227,36 @@ async function runImportChecks(editorSession) {
   }
 }
 
+/**
+ * 把磁盘文件拖进窗口：CDP 的拖拽事件带真实文件路径，命中判定也在窗口真实坐标上发生，
+ * 与资源管理器拖放走同一条 `dataTransfer.files` → `webUtils.getPathForFile` 通路。
+ */
+async function dragFileOnto(editorSession, file, selector) {
+  const at = await editorSession.evaluate(
+    `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`
+  )
+  const data = { items: [], files: [file], dragOperationsMask: 1 }
+  for (const type of ['dragEnter', 'dragOver', 'drop']) {
+    await editorSession.send('Input.dispatchDragEvent', { type, x: at.x, y: at.y, data })
+    await sleep(150)
+  }
+}
+
+/** 排序控件收在一个折叠菜单里：先点开再选项，与用户操作同一条路径 */
+async function openSortMenu(editorSession) {
+  await editorSession.evaluate(`document.querySelector('[data-smoke="sort-trigger"]').click()`)
+  await waitFor(
+    '排序菜单展开',
+    async () =>
+      (await editorSession.evaluate(
+        `document.querySelector('[data-smoke="sort-menu"]')?.matches(':popover-open') === true`
+      ))
+        ? true
+        : null,
+    5000
+  )
+}
+
 /** 列表当前的顺序：从上到下读行的 `data-photo-name`，只看虚拟滚动渲染出来的那几行 */
 async function domOrder(editorSession) {
   return editorSession.evaluate(
@@ -175,11 +266,17 @@ async function domOrder(editorSession) {
 
 /** 等列表把顺序画出来并且落盘完成：顺序验收必须同时满足"界面看得见"和"磁盘存得住" */
 async function waitForOrder(editorSession, expected) {
-  return waitFor(
-    `列表顺序变成 ${expected.join(' → ')}`,
-    async () => ((await domOrder(editorSession)).join('\n') === expected.join('\n') ? true : null),
-    12000
-  )
+  const deadline = Date.now() + 12000
+  let seen = []
+  for (;;) {
+    seen = await domOrder(editorSession)
+    if (seen.join('\n') === expected.join('\n')) return true
+    if (Date.now() > deadline) {
+      // 顺序断言最容易"超时但看不出差在哪"，把实际顺序带进错误信息
+      throw new Error(`等待超时：列表顺序没变成 ${expected.join(' → ')}（实际 ${seen.join(' → ')}）`)
+    }
+    await sleep(200)
+  }
 }
 
 async function waitForSaved(editorSession) {
@@ -302,7 +399,30 @@ async function runOrderChecks(editorSession) {
     )
     record('行高固定且按数组下标排布（虚拟滚动的前提）', firstRowStyle.height > 40, `${firstRowStyle.height}px @ ${firstRowStyle.top}px`)
 
+    const sortBar = await editorSession.evaluate(
+      `(() => { const bar = document.querySelector('[data-smoke="photo-sort-bar"]'); const outside = [...bar.querySelectorAll('button')].filter((button) => button.closest('[data-smoke="sort-menu"]') === null); return { buttons: outside.length, label: bar.querySelector('[data-smoke="sort-trigger"]')?.textContent ?? '' } })()`
+    )
+    record(
+      '排序收成一个按钮，按钮上直接显示当前排序（点击才展开）',
+      sortBar.buttons === 1 && sortBar.label.includes('拍摄时间') && sortBar.label.includes('↑'),
+      `${sortBar.buttons} 个控件 · ${sortBar.label}`
+    )
+
+    await openSortMenu(editorSession)
+    const menuBox = await editorSession.evaluate(
+      `(() => { const t = document.querySelector('[data-smoke="sort-trigger"]').getBoundingClientRect(); const p = document.querySelector('[data-smoke="sort-menu"]').getBoundingClientRect(); return { triggerBottom: Math.round(t.bottom), triggerLeft: Math.round(t.left), panelTop: Math.round(p.top), panelLeft: Math.round(p.left), panelWidth: Math.round(p.width) } })()`
+    )
+    record(
+      '展开层贴在按钮下方（锚点定位生效，不是居中飘在屏幕上）',
+      Math.abs(menuBox.panelTop - menuBox.triggerBottom) <= 12 &&
+        Math.abs(menuBox.panelLeft - menuBox.triggerLeft) <= 12 &&
+        menuBox.panelWidth >= 148,
+      JSON.stringify(menuBox)
+    )
+    await editorSession.evaluate(`document.querySelector('[data-smoke="sort-trigger"]').click()`)
+
     const sortedAsc = [importedNames[2], importedNames[0], importedNames[1]]
+    await openSortMenu(editorSession)
     await editorSession.evaluate(`document.querySelector('[data-smoke="sort-apply"]').click()`)
     const dialogText = await waitFor(
       '覆盖手动顺序前弹出确认门槛',
@@ -328,6 +448,7 @@ async function runOrderChecks(editorSession) {
       sortedAsc.join(' → ')
     )
 
+    await openSortMenu(editorSession)
     await editorSession.evaluate(`document.querySelector('[data-smoke="sort-apply"]').click()`)
     const alreadySortedNotice = await waitFor(
       '顺序已符合时给出"已经是该顺序"的提示',
@@ -1117,6 +1238,172 @@ async function runPreviewChecks(editorSession) {
       emptyLaidOut.pages.length > 1 && emptyLayoutNotice.includes('已排成'),
       `${emptyLaidOut.pages.length} 页 · ${emptyLayoutNotice}`
     )
+
+    /*
+     * FR-PHOTO-05：把当前照片设为封面后，它必须同时出现在两处 ——
+     * 第 1 页封面（文字是项目名与副标题）与它自己顺序上的那一页（文字是它的描述）。
+     * 以前封面会把那张照片从正文序列里抽走，它的描述因此永远不显示。
+     */
+    const coverIndex = 2
+    const coverId = photoIds[coverIndex]
+    const coverFile = SAMPLE_SHAPES[coverIndex].file
+    const jumpTo = async (page) => {
+      await editorSession.evaluate(`(() => {
+        const input = document.querySelector('[data-smoke="preview-jump"]')
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+        setter.call(input, '${page}')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        document.querySelector('[data-smoke="preview-jump-go"]').click()
+      })()`)
+      return waitFor(
+        `预览翻到第 ${page} 页`,
+        async () =>
+          ((await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`)).includes(
+            `第 ${page} /`
+          )
+            ? true
+            : null),
+        8000
+      )
+    }
+    const currentPageText = async () =>
+      editorSession.evaluate(
+        `document.querySelector('[data-smoke="preview-page"] .pz-page')?.innerText.replace(/\\s+/g, ' ') ?? ''`
+      )
+
+    await editorSession.evaluate(
+      `document.querySelector('[data-photo-index="${coverIndex}"]').querySelector('[data-smoke="photo-pick"]').click()`
+    )
+    // 详情面板要真切到这一张再点：`aria-pressed=false` 对任何非封面照片都成立，
+    // 只看它会把上一张设成封面（面板还没换过来时点下去就是这个结果）
+    await waitFor(
+      '详情面板切到要设为封面的那张',
+      async () => {
+        // 文件名是输入框（`innerText` 看不见 input），且只放主名，扩展名单独一段
+        const name = await editorSession.evaluate(
+          `document.querySelector('[data-smoke="photo-detail"] input[aria-label="照片文件名"]')?.value ?? ''`
+        )
+        return name === coverFile.replace(/\.[^.]+$/, '') ? true : null
+      },
+      8000
+    )
+    await waitFor(
+      '详情面板出现封面开关',
+      async () =>
+        (await editorSession.evaluate(
+          `document.querySelector('[data-smoke="photo-cover-toggle"]')?.getAttribute('aria-pressed') === 'false'`
+        ))
+          ? true
+          : null,
+      8000
+    )
+    await editorSession.evaluate(`document.querySelector('[data-smoke="photo-cover-toggle"]').click()`)
+    await waitFor(
+      '封面写入项目文件',
+      async () =>
+        JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).meta.coverPhotoId === coverId
+          ? true
+          : null,
+      15000
+    )
+
+    // 给它一段描述：这样"描述有没有地方显示"才是看得见的事，而不是只比对了文字块绑定
+    const coverCaption = '这张被设成封面，它的描述应当留在自己那一页上。'
+    await editorSession.evaluate(`(() => {
+      const el = document.querySelector('[data-smoke="desc-editor"]')
+      if (el === null) throw new Error('描述编辑器没有挂载')
+      el.focus()
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      range.collapse(false)
+      const selection = window.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+    })()`)
+    await editorSession.send('Input.insertText', { text: coverCaption })
+    await waitForSaved(editorSession)
+
+    await editorSession.evaluate(`document.querySelector('[data-smoke="preview-auto-layout"]').click()`)
+    await waitFor(
+      '排版确认框出现',
+      async () =>
+        ((await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]') !== null`))
+          ? true
+          : null),
+      8000
+    )
+    await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]').click()`)
+    const coverLayout = await waitFor(
+      '封面照片出现在第 1 页与它自己那一页',
+      async () => {
+        const disk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+        const coverPage = disk.pages[0]
+        const bodyIndex = disk.pages.findIndex(
+          (page, index) => index > 0 && page.slots.some((slot) => slot.photoId === coverId)
+        )
+        return coverPage?.slots[0]?.photoId === coverId && bodyIndex > 0 ? { disk, bodyIndex } : null
+      },
+      15000
+    )
+    const coverBody = coverLayout.disk.pages[coverLayout.bodyIndex]
+    const describedOnOwnPage = coverBody.texts.some(
+      (text) => text.kind === 'photo-description' && text.photoId === coverId
+    )
+    const distinctPhotos = new Set(
+      coverLayout.disk.pages.flatMap((page) => page.slots.map((slot) => slot.photoId)).filter((id) => id !== null)
+    )
+    record(
+      '设为封面后：第 1 页是封面，它自己那一页仍在且绑着描述（FR-PHOTO-05）',
+      coverLayout.disk.pages[0].patternId.includes('cover') &&
+        describedOnOwnPage &&
+        distinctPhotos.size === photoIds.length,
+      `封面用第 ${coverIndex + 1} 张 · 正文第 ${coverLayout.bodyIndex + 1} 页 · 全书 ${distinctPhotos.size}/${photoIds.length} 张`
+    )
+
+    // 封面页配的是项目名与副标题（不是这张照片的描述）
+    await jumpTo(1)
+    const coverPageText = await waitFor(
+      '翻回第 1 页读封面文字',
+      async () => {
+        const text = await currentPageText()
+        return text.includes('预览项目') ? text : null
+      },
+      8000
+    )
+    record(
+      '封面页显示项目名与副标题，不抢这张照片的描述',
+      coverPageText.includes('预览项目') && coverPageText.includes('与导出一致') && !coverPageText.includes(coverCaption),
+      coverPageText.slice(0, 60)
+    )
+
+    // 它自己那一页：渲染出来的字必须是它的描述（绑定对了不算数，看得见才算）
+    await jumpTo(coverLayout.bodyIndex + 1)
+    const ownPageText = await waitFor(
+      '翻到封面照片自己那一页读描述',
+      async () => {
+        const text = await currentPageText()
+        return text.includes(coverCaption) ? text : null
+      },
+      8000
+    )
+    record(
+      '封面照片自己那一页上印着它的描述（FR-PHOTO-05 的用户可见结果）',
+      ownPageText.includes(coverCaption),
+      ownPageText.slice(0, 60)
+    )
+
+    // 回到第 1 页，再点一次改回自动：封面引用清空，正文序列不受影响
+    await jumpTo(1)
+    await editorSession.evaluate(`document.querySelector('[data-smoke="photo-cover-toggle"]').click()`)
+    await waitFor(
+      '取消封面写回项目文件',
+      async () =>
+        JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).meta.coverPhotoId === null
+          ? true
+          : null,
+      15000
+    )
+    record('再点一次取消封面，coverPhotoId 回到未指定', true)
 
     // T6-SETTINGS：页面尺寸与页码都经 documentCommands 写入文档，尺寸变更要重排并刷新预览
     const templateOptions = await editorSession.evaluate(

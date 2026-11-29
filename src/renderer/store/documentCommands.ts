@@ -4,6 +4,7 @@ import { applyPageSettings, type PageSettingsPatch } from '@shared/domain/layout
 import { switchPagePattern, type SwitchPageResult } from '@shared/domain/layout/switchPage'
 import { setProjectInfo, toggleStarred, type ProjectInfoPatch } from '@shared/domain/project/info'
 import { removePhotosFromDocument } from '@shared/domain/project/removePhotos'
+import { renamePhoto } from '@shared/domain/project/renamePhoto'
 import { movePage, removePage } from '@shared/domain/project/pages'
 import { setExportSettings, setShowPageNumbers } from '@shared/domain/project/settings'
 import type { ExportSettings, ProjectDocument } from '@shared/domain/project/schema'
@@ -162,6 +163,33 @@ export function runSetProjectInfo(patch: ProjectInfoPatch): SetProjectInfoOutcom
       return null
     },
     { label: '修改项目信息' }
+  )
+  return outcome
+}
+
+export type RenamePhotoOutcome =
+  | { kind: 'applied' }
+  | { kind: 'unchanged' }
+  | { kind: 'refused'; reason: string }
+
+/**
+ * 照片重命名（FR-PHOTO-04）：改的是文档里的 `fileName`，`photos/` 里的文件由保存流程
+ * 按前后文档的差集改名，因此这里和别的命令一样只走 `applyDocumentCommand` ——
+ * 改完即可 Ctrl+Z，撤销后磁盘上的名字也会跟着回去（总体设计稿 §7）。
+ */
+export function runRenamePhoto(photoId: string, name: string): RenamePhotoOutcome {
+  let outcome: RenamePhotoOutcome = { kind: 'refused', reason: '项目未打开或处于只读状态，无法重命名照片' }
+  applyDocumentCommand(
+    (document) => {
+      const result = renamePhoto(document, photoId, name)
+      if (result.kind === 'applied') {
+        outcome = { kind: 'applied' }
+        return result.document
+      }
+      outcome = result.kind === 'unchanged' ? { kind: 'unchanged' } : { kind: 'refused', reason: result.reason }
+      return null
+    },
+    { label: '重命名照片' }
   )
   return outcome
 }

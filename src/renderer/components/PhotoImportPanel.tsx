@@ -13,9 +13,10 @@ import type {
   PhotoImportResult
 } from '@shared/ipc/contract'
 import { onMenuCommand } from '../api/menu'
-import { filePathOf, importPhotos, pickPhotoFiles, type ImportJob } from '../api/photo'
+import { importPhotos, pickPhotoFiles, type ImportJob } from '../api/photo'
 import { applyDocumentCommand } from '../store/documentCommands'
 import { useProjectSession } from '../store/projectSession'
+import { useFileDrop } from '../hooks/useFileDrop'
 import styles from './PhotoImportPanel.module.css'
 
 type Stage =
@@ -110,14 +111,7 @@ export function PhotoImportPanel() {
     [apply]
   )
 
-  const onDrop = useCallback(
-    (event: React.DragEvent<HTMLDivElement>): void => {
-      event.preventDefault()
-      const paths = [...event.dataTransfer.files].map(filePathOf).filter((path): path is string => path !== null)
-      if (paths.length > 0) void start(paths, 'ask')
-    },
-    [start]
-  )
+  const onDropped = useCallback((paths: string[]): void => void start(paths, 'ask'), [start])
 
   const pick = useCallback(async (): Promise<void> => {
     const picked = await pickPhotoFiles()
@@ -134,18 +128,16 @@ export function PhotoImportPanel() {
 
   useEffect(() => onMenuCommand('import-photos', () => void pick()), [pick])
 
+  // 导入进行中不再接新的拖放：同一时刻只允许一条导入任务（进度与取消都只有一份）
+  const dragging = useFileDrop(onDropped, session !== null && stage.kind !== 'running')
+
   if (session === null) return <p className={styles.hint}>先打开项目文件夹</p>
 
   const hashes = session.document.photos.map((photo) => photo.hash)
   const running = stage.kind === 'running'
 
   return (
-    <div
-      className={styles.drop}
-      onDragOver={(event) => event.preventDefault()}
-      onDrop={onDrop}
-      data-smoke="import-drop"
-    >
+    <div className={styles.drop} data-smoke="import-drop">
       <div className={styles.toolbar}>
         <button type="button" onClick={() => void pick()} disabled={running || stage.kind === 'ask'} data-smoke="pick-photos">
           添加照片
@@ -161,7 +153,7 @@ export function PhotoImportPanel() {
             </button>
           </>
         ) : (
-          <span className={styles.muted}>也可以把照片拖到这里</span>
+          <span className={styles.muted}>也可以把照片拖到窗口任意位置</span>
         )}
       </div>
 
@@ -231,6 +223,12 @@ export function PhotoImportPanel() {
               完成
             </button>
           </div>
+        </div>
+      )}
+
+      {dragging && (
+        <div className={styles.overlay} data-smoke="drop-overlay">
+          <span className={styles.overlayLabel}>松开即可导入照片</span>
         </div>
       )}
     </div>

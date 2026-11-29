@@ -98,6 +98,32 @@ function statusText(status: PreviewStatus): string | null {
   }
 }
 
+/**
+ * 工具条图标（14px 线性描边）：翻页与缩放的箭头、页面管理的动作。
+ * 只在工具条这类高密度区域用图标代替文字，标题与 aria-label 仍写全，鼠标悬停可读。
+ */
+const ICON_PATHS = {
+  prev: 'M10.4 3.6 6 8l4.4 4.4',
+  next: 'M5.6 3.6 10 8l-4.4 4.4',
+  jump: 'M11.4 4v3.4a2.6 2.6 0 0 1-2.6 2.6H5.2M7.6 7.6 5 10l2.6 2.4',
+  zoomOut: 'M4.4 8h7.2',
+  zoomIn: 'M4.4 8h7.2M8 4.4v7.2',
+  fit: 'M4 6.4V4h2.4M12 6.4V4H9.6M4 9.6V12h2.4M12 9.6V12H9.6',
+  pageUp: 'M8 12.4V4M4.6 7.2 8 3.6l3.4 3.6',
+  pageDown: 'M8 3.6V12M4.6 8.8 8 12.4l3.4-3.6',
+  remove: 'M4.2 5.6h7.6M6.6 5.6V4.2h2.8v1.4M5.4 5.6l.4 6.8h4.4l.4-6.8',
+  /* 只有"已锁定"才带锁：开锁图标在 14px 下和闭锁几乎分不出来，反而误导 */
+  lock: 'M5.2 7V5.6a2.8 2.8 0 0 1 5.6 0V7M4 7h8v5.4H4z'
+} as const
+
+function Icon({ name }: { name: keyof typeof ICON_PATHS }) {
+  return (
+    <svg className={styles.icon} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path d={ICON_PATHS[name]} />
+    </svg>
+  )
+}
+
 export function PreviewPanel() {
   const session = useProjectSession((state) => state.session)
   const document = session?.document
@@ -423,81 +449,10 @@ export function PreviewPanel() {
   return (
     <section className={styles.panel} data-smoke="preview-panel">
       <div className={styles.toolbar}>
-        <div className={styles.group}>
+        <div className={styles.bar}>
           <button
             type="button"
-            onClick={() => gotoPage(pageIndex - 1)}
-            disabled={pageCount === 0 || pageIndex === 0}
-            data-smoke="preview-prev"
-          >
-            上一页
-          </button>
-          <span className={styles.counter} data-smoke="preview-page-counter">
-            第 {pageCount === 0 ? 0 : pageIndex + 1} / {pageCount} 页
-          </span>
-          <button
-            type="button"
-            onClick={() => gotoPage(pageIndex + 1)}
-            disabled={pageCount === 0 || pageIndex >= pageCount - 1}
-            data-smoke="preview-next"
-          >
-            下一页
-          </button>
-        </div>
-
-        <div className={styles.group}>
-          <label className={styles.jumpLabel}>
-            跳页
-            <input
-              className={styles.jump}
-              type="number"
-              min={1}
-              max={Math.max(pageCount, 1)}
-              value={jumpValue}
-              placeholder={pageCount === 0 ? '' : String(pageIndex + 1)}
-              onChange={(event) => setJumpValue(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') jumpToPage()
-              }}
-              data-smoke="preview-jump"
-            />
-          </label>
-          <button type="button" onClick={jumpToPage} disabled={pageCount === 0} data-smoke="preview-jump-go">
-            前往
-          </button>
-        </div>
-
-        <div className={styles.group}>
-          <button
-            type="button"
-            onClick={() => setZoom((value) => clamp(value - EDITOR_PREVIEW.zoomStep, EDITOR_PREVIEW.minZoom, EDITOR_PREVIEW.maxZoom))}
-            disabled={zoom <= EDITOR_PREVIEW.minZoom}
-            data-smoke="preview-zoom-out"
-          >
-            缩小
-          </button>
-          <span className={styles.zoom} data-smoke="preview-zoom">
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            onClick={() => setZoom((value) => clamp(value + EDITOR_PREVIEW.zoomStep, EDITOR_PREVIEW.minZoom, EDITOR_PREVIEW.maxZoom))}
-            disabled={zoom >= EDITOR_PREVIEW.maxZoom}
-            data-smoke="preview-zoom-in"
-          >
-            放大
-          </button>
-          <button type="button" onClick={fitToWindow} data-smoke="preview-fit">
-            适应窗口
-          </button>
-          <button type="button" onClick={() => setZoom(1)} data-smoke="preview-actual-size">
-            实际大小
-          </button>
-        </div>
-
-        <div className={styles.group}>
-          <button
-            type="button"
+            className={`${styles.action} ${styles.strongAction}`}
             onClick={requestAutoLayout}
             disabled={!writable || template === null || photos.length === 0}
             data-smoke="preview-auto-layout"
@@ -520,51 +475,85 @@ export function PreviewPanel() {
               ))}
             </select>
           )}
+
+          <span className={styles.divider} aria-hidden="true" />
+
           {page !== undefined && (
-            <button type="button" onClick={toggleLock} disabled={!writable} data-smoke="preview-lock">
-              {page.locked ? '解除锁定' : '锁定本页'}
+            <button
+              type="button"
+              className={`${styles.action} ${page.locked ? styles.locked : ''}`}
+              onClick={toggleLock}
+              disabled={!writable}
+              aria-pressed={page.locked}
+              title={
+                page.locked ? '已锁定：这一页不参与自动排版，点击解除' : '锁定这一页，让它不参与自动排版'
+              }
+              data-smoke="preview-lock"
+            >
+              {page.locked && <Icon name="lock" />}
+              {page.locked ? '已锁定' : '锁定本页'}
             </button>
           )}
           {page !== undefined && (
             <>
               <button
                 type="button"
+                className={styles.iconButton}
                 onClick={() => moveCurrentPage(-1)}
                 disabled={!writable || pageIndex === 0}
+                title="上移本页"
+                aria-label="上移本页"
                 data-smoke="preview-page-up"
               >
-                上移本页
+                <Icon name="pageUp" />
               </button>
               <button
                 type="button"
+                className={styles.iconButton}
                 onClick={() => moveCurrentPage(1)}
                 disabled={!writable || pageIndex >= pageCount - 1}
+                title="下移本页"
+                aria-label="下移本页"
                 data-smoke="preview-page-down"
               >
-                下移本页
+                <Icon name="pageDown" />
               </button>
               <button
                 type="button"
+                className={`${styles.iconButton} ${styles.danger}`}
                 onClick={() => setConfirmRemovePage(true)}
                 disabled={!writable}
+                title="删除本页（可撤销）"
+                aria-label="删除本页"
                 data-smoke="preview-page-delete"
               >
-                删除本页
+                <Icon name="remove" />
               </button>
             </>
           )}
-          <button
-            type="button"
-            onClick={() => setExportOpen(true)}
-            disabled={!writable || template === null || pageCount === 0}
-            data-smoke="export-open"
-          >
-            导出 PDF
-          </button>
+
+          <div className={`${styles.group} ${styles.pushRight}`}>
+            <button
+              type="button"
+              className={`${styles.action} ${styles.primary}`}
+              onClick={() => setExportOpen(true)}
+              disabled={!writable || template === null || pageCount === 0}
+              data-smoke="export-open"
+            >
+              导出 PDF
+            </button>
+          </div>
         </div>
 
         {status !== null && (
           <span className={styles.status} data-smoke="preview-status">
+            <span
+              className={styles.statusDot}
+              data-tone={
+                previewStatus.kind === 'error' ? 'error' : previewStatus.kind === 'working' ? 'busy' : 'warn'
+              }
+              aria-hidden="true"
+            />
             {status}
           </span>
         )}
@@ -629,6 +618,121 @@ export function PreviewPanel() {
             </div>
           </div>
         )}
+      </div>
+
+      {/*
+        页脚只放"看"的操作：翻页居中（上面是页面本身，翻页就该在页面下方），缩放靠右。
+        顶部工具条因此只剩"改文档"的动作，两栏各管一件事。
+      */}
+      <div className={styles.footer}>
+        <div className={styles.pager}>
+          <div className={styles.segmented}>
+            <button
+              type="button"
+              onClick={() => gotoPage(pageIndex - 1)}
+              disabled={pageCount === 0 || pageIndex === 0}
+              title="上一页（←）"
+              aria-label="上一页"
+              data-smoke="preview-prev"
+            >
+              <Icon name="prev" />
+            </button>
+            <span className={styles.counter} data-smoke="preview-page-counter">
+              {'第 '}
+              <strong className={styles.counterNow}>{pageCount === 0 ? 0 : pageIndex + 1}</strong>
+              {` / ${pageCount} 页`}
+            </span>
+            <button
+              type="button"
+              onClick={() => gotoPage(pageIndex + 1)}
+              disabled={pageCount === 0 || pageIndex >= pageCount - 1}
+              title="下一页（→）"
+              aria-label="下一页"
+              data-smoke="preview-next"
+            >
+              <Icon name="next" />
+            </button>
+          </div>
+
+          <div className={styles.jumpGroup}>
+            <label className={styles.jumpLabel} title="输入页码，按 Enter 或右侧按钮跳转">
+              跳至
+              <input
+                className={styles.jump}
+                type="number"
+                min={1}
+                max={Math.max(pageCount, 1)}
+                value={jumpValue}
+                placeholder={pageCount === 0 ? '' : String(pageIndex + 1)}
+                onChange={(event) => setJumpValue(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') jumpToPage()
+                }}
+                data-smoke="preview-jump"
+              />
+              页
+            </label>
+            <button
+              type="button"
+              className={styles.iconButton}
+              onClick={jumpToPage}
+              disabled={pageCount === 0}
+              title="跳到这一页"
+              aria-label="跳到这一页"
+              data-smoke="preview-jump-go"
+            >
+              <Icon name="jump" />
+            </button>
+          </div>
+        </div>
+
+        <div className={styles.viewGroup}>
+          <div className={styles.segmented}>
+            <button
+              type="button"
+              onClick={() => setZoom((value) => clamp(value - EDITOR_PREVIEW.zoomStep, EDITOR_PREVIEW.minZoom, EDITOR_PREVIEW.maxZoom))}
+              disabled={zoom <= EDITOR_PREVIEW.minZoom}
+              title="缩小（Ctrl+-）"
+              aria-label="缩小"
+              data-smoke="preview-zoom-out"
+            >
+              <Icon name="zoomOut" />
+            </button>
+            <span className={styles.zoom} data-smoke="preview-zoom">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => setZoom((value) => clamp(value + EDITOR_PREVIEW.zoomStep, EDITOR_PREVIEW.minZoom, EDITOR_PREVIEW.maxZoom))}
+              disabled={zoom >= EDITOR_PREVIEW.maxZoom}
+              title="放大（Ctrl+=）"
+              aria-label="放大"
+              data-smoke="preview-zoom-in"
+            >
+              <Icon name="zoomIn" />
+            </button>
+          </div>
+          <button
+            type="button"
+            className={styles.iconButton}
+            onClick={fitToWindow}
+            title="适应窗口：把整页缩放到舞台大小"
+            aria-label="适应窗口"
+            data-smoke="preview-fit"
+          >
+            <Icon name="fit" />
+          </button>
+          <button
+            type="button"
+            className={styles.action}
+            onClick={() => setZoom(1)}
+            title="实际大小：回到 1:1 的比例"
+            aria-label="实际大小"
+            data-smoke="preview-actual-size"
+          >
+            1:1
+          </button>
+        </div>
       </div>
 
       {template !== null && <MagazineFonts fonts={template.fonts} />}

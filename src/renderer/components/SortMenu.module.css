@@ -1,0 +1,98 @@
+/* 排序菜单：一个紧凑按钮（现状可见）+ 原生 popover 展开层（点外面/Esc 自动收起） */
+
+.menu {
+  display: flex;
+}
+
+.trigger {
+  /* 展开层靠锚点定位跟着这个按钮走 */
+  anchor-name: --pz-sort-trigger;
+  padding: 6px 10px;
+  font-size: 12px;
+  gap: 5px;
+}
+
+.direction {
+  color: var(--pz-ui-muted);
+  font-family: var(--pz-ui-mono);
+}
+
+.chevron {
+  color: var(--pz-ui-muted);
+  font-size: 9px;
+  line-height: 1;
+}
+
+.panel {
+  position-anchor: --pz-sort-trigger;
+  inset: auto;
+  top: anchor(bottom);
+  left: anchor(left);
+  margin: 6px 0 0;
+  min-width: 148px;
+  padding: 6px;
+  border: 1px solid var(--pz-ui-border);
+  border-radius: var(--pz-ui-radius);
+  background: var(--pz-ui-surface);
+  box-shadow: var(--pz-ui-shadow-md);
+}
+
+.section {
+  display: grid;
+  gap: 1px;
+}
+
+/* 依据与方向之间用一条细分隔线断开，不写字也能看出是两组 */
+.section + .section {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--pz-ui-border);
+}
+
+.item,
+.apply {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+}
+
+.item:hover:not(:disabled),
+.apply:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--pz-ui-subtle);
+  box-shadow: none;
+}
+
+.item:active:not(:disabled),
+.apply:active:not(:disabled) {
+  transform: none;
+}
+
+/* 当前选中的依据与方向：勾号比加粗更安静，也不挤动文字 */
+.item[aria-pressed='true']::after {
+  content: '✓';
+  color: var(--pz-ui-accent);
+  font-size: 11px;
+}
+
+.apply {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--pz-ui-border);
+  border-radius: 0 0 6px 6px;
+  justify-content: flex-start;
+}
+
+.apply:hover:not(:disabled) {
+  border-top-color: var(--pz-ui-border);
+}

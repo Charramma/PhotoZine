@@ -62,11 +62,32 @@ describe('硬要求：封面与序列', () => {
     expect(fallback.report.coverPhotoId).toBe(photoAt(photos, 0).id)
   })
 
-  it('封面用过的那张不在内页重复出现（顺序里每张照片只出现一次）', () => {
-    const plan = layout(docWith(photosOf(6)))
+  it('封面照片既上封面，也留在自己那一页（描述因此有地方显示）', () => {
+    const photos = photosOf(6)
+    const coverId = photoAt(photos, 2).id
+    const plan = layout(docWith(photos, [], { meta: { ...makeDocument().meta, coverPhotoId: coverId } }))
     const ids = flatPhotoIds(plan.pages).filter((id): id is string => id !== null)
-    expect(new Set(ids).size).toBe(ids.length)
-    expect(ids).toHaveLength(6)
+    expect(plan.pages[0]?.kind === 'auto' ? plan.pages[0].patternId : '').toBe('cover-full')
+    // 第 1 页是封面，第 2 页起是正文：正文里六张各一次，顺序与照片序列完全一致
+    expect(ids[0]).toBe(coverId)
+    expect(ids.slice(1)).toEqual(photos.map((photo) => photo.id))
+    // 封面的那张在全书出现两次，其余照片一张不多
+    expect(ids.filter((id) => id === coverId)).toHaveLength(2)
+    expect(new Set(ids).size).toBe(photos.length)
+  })
+
+  it('封面照片在自己那一页绑的是它的描述（不是标题）', () => {
+    const photos = photosOf(2)
+    const coverId = photoAt(photos, 1).id
+    const plan = layout(docWith(photos, [], { meta: { ...makeDocument().meta, coverPhotoId: coverId } }))
+    const cover = plan.pages[0]
+    const body = plan.pages[1]
+    // 封面页绑的是项目级文字，描述不在这页
+    expect(cover?.kind === 'auto' ? cover.texts.map((text) => text.kind) : []).toEqual(['meta', 'meta'])
+    // 正文页绑的是它的描述：封面与正文各司其职，一条内容都不会凭空消失
+    expect(body?.kind === 'auto' ? body.texts : []).toContainEqual(
+      expect.objectContaining({ kind: 'photo-description', photoId: coverId })
+    )
   })
 
   it('按当前顺序依次填充，不跨页乱序（硬要求 1）', () => {
@@ -76,10 +97,14 @@ describe('硬要求：封面与序列', () => {
     expect(flatPhotoIds(plan.pages)).toEqual(expected)
   })
 
-  it('一张照片只有一页封面，不会有第二张空页', () => {
-    const plan = layout(docWith(photosOf(1)))
-    expect(plan.pages).toHaveLength(1)
+  it('只有一张照片时排成「封面 + 它的正文页」，两页都不留空槽', () => {
+    const photos = photosOf(1)
+    const plan = layout(docWith(photos, [], { meta: { ...makeDocument().meta, coverPhotoId: photoAt(photos, 0).id } }))
+    expect(plan.pages).toHaveLength(2)
     expect(plan.report.emptySlotTotal).toBe(0)
+    expect(plan.report.unplacedPhotoIds).toEqual([])
+    // 封面页的版式不重复出现：正文只有一页
+    expect(flatPhotoIds(plan.pages).filter((id) => id === photoAt(photos, 0).id)).toHaveLength(2)
   })
 
   it('没有照片时不产出任何页', () => {
@@ -245,13 +270,27 @@ describe('硬要求：锁定页', () => {
     expect(plan.report.unplacedPhotoIds).toEqual([])
   })
 
-  it('封面照片被锁定页用掉时不再另起封面页，也不重复取用', () => {
+  it('封面照片同时被锁定页用掉时，封面照排，锁定页原样保留', () => {
     const photos = photosOf(4)
     const locked = lockedPage('l1', [photoAt(photos, 0).id, photoAt(photos, 1).id])
     const plan = layout(docWith(photos, [locked], { meta: { ...makeDocument().meta, coverPhotoId: photos[0]?.id ?? null } }))
+    // 锁定页是"用户钉住的一页"，封面是"这本书的脸"，两者互不吞并：封面页照出
+    expect(plan.report.coverPhotoId).toBe(photoAt(photos, 0).id)
+    const ids = flatPhotoIds(plan.pages).filter((id): id is string => id !== null)
+    expect(ids.filter((id) => id === photoAt(photos, 0).id)).toHaveLength(2)
+    expect(new Set(ids).size).toBe(photos.length)
+  })
+
+  it('锁定页已经占着封面版式时，它就是封面，不再排第二张', () => {
+    const photos = photosOf(4)
+    const locked = lockedPage('c1', [photoAt(photos, 0).id], 'cover-full')
+    const plan = layout(docWith(photos, [locked]))
+    // 用户把封面页锁住之后，自动排版再排一张封面只会得到两张"书的脸"
+    expect(plan.pages.filter((page) => page.kind === 'auto' && page.patternId === 'cover-full')).toHaveLength(0)
     expect(plan.report.coverPhotoId).toBeNull()
     const ids = flatPhotoIds(plan.pages).filter((id): id is string => id !== null)
-    expect(new Set(ids).size).toBe(ids.length)
+    expect(new Set(ids).size).toBe(photos.length)
+    expect(ids.filter((id) => id === photoAt(photos, 0).id)).toHaveLength(1)
   })
 })
 
@@ -431,14 +470,15 @@ describe('属性化不变式（总体设计稿 §9：随机序列 ×1000）', ()
         })
       }
 
-      const plan = layout(docWith(photos, pages))
+      const coverId = photoAt(photos, Math.floor(next() * photos.length)).id
+      const plan = layout(docWith(photos, pages, { meta: { ...makeDocument().meta, coverPhotoId: coverId } }))
       const lockedIds = new Set(pages.flatMap((page) => page.slots.map((slot) => slot.photoId)).filter((id): id is string => id !== null))
       const flattened = flatPhotoIds(plan.pages).filter((id): id is string => id !== null)
       const where = `第 ${round} 轮 / ${count} 张 / ${pages.length} 道锁`
 
-      // 硬要求 1 不乱序：自动页的照片（扣掉封面与锁占用的）按原序列出现
-      const coverId = plan.report.coverPhotoId
-      const autoOrder = flattened.filter((id) => !lockedIds.has(id) && id !== coverId)
+      // 硬要求 1 不乱序：正文（封面页之外）的照片扣掉锁占用的，仍按原序列出现
+      const bodyOrder = flatPhotoIds(plan.pages.slice(1)).filter((id): id is string => id !== null)
+      const autoOrder = bodyOrder.filter((id) => !lockedIds.has(id))
       expect(autoOrder, where).toEqual([...autoOrder].sort((a, b) => ids.indexOf(a) - ids.indexOf(b)))
       // 硬要求 2 无空槽
       expect(plan.report.emptySlotTotal, where).toBe(0)
@@ -449,10 +489,11 @@ describe('属性化不变式（总体设计稿 §9：随机序列 ×1000）', ()
           .filter((id): id is string => id !== null)
         expect(new Set(onPage).size, `${where} / 共 ${onPage.length} 张`) .toBe(onPage.length)
       }
-      // 硬要求 6 全部照片都排进去了，且每张照片全书只出现一次
+      // 硬要求 6 全部照片都排进去了；封面那张是唯一出现两次的照片（封面页 + 自己那一页）
       expect(plan.report.unplacedPhotoIds, where).toEqual([])
       expect(new Set(flattened).size, where).toBe(count)
-      expect(flattened.length, where).toBe(count)
+      expect(flattened.length, where).toBe(count + 1)
+      expect(flattened.filter((id) => id === coverId).length, where).toBe(2)
       // 硬要求 7 锁页原样保留、相对顺序不变
       const kept = plan.pages.filter((page) => page.kind === 'locked')
       expect(kept.map((page) => (page.kind === 'locked' ? page.page.id : '')), where).toEqual(pages.map((page) => page.id))

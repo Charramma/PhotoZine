@@ -52,6 +52,61 @@
   white-space: normal;
 }
 
+/* 文件名一栏要能编辑：去掉 dd 的省略号截断，输入框占满剩余宽度，扩展名跟在后面只读 */
+.fileName {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  overflow: visible;
+  white-space: normal;
+}
+
+.nameInput {
+  flex: 1 1 120px;
+  min-width: 0;
+  padding: 4px 8px;
+}
+
+.extension {
+  color: var(--pz-ui-muted);
+  font-family: var(--pz-ui-mono);
+}
+
+.fieldError {
+  flex: 1 0 100%;
+  color: var(--pz-ui-fail);
+  font-size: 12px;
+}
+
+/* 封面开关：一组「按钮 + 一句解释」—— 解释必须写明"正文里还留着它自己那一页"，
+   否则用户会以为设了封面就要牺牲这张照片的描述（FR-PHOTO-05） */
+.coverRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.coverButton {
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.coverOn {
+  border-color: var(--pz-ui-border-strong);
+  background: var(--pz-ui-subtle);
+  font-weight: 600;
+}
+
+.coverHint {
+  flex: 1 1 140px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--pz-ui-muted);
+}
+
 .muted {
   margin: 0;
   font-size: 12px;

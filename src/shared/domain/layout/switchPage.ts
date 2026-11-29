@@ -74,7 +74,7 @@ export function switchPagePattern(
   const missing = target.slotCount - keptIds.length
   if (missing > 0) {
     const lastIndex = Math.max(...keptIds.map((id) => indexOfPhoto.get(id) ?? -1))
-    const coverId = document.meta.coverPhotoId ?? document.photos[0]?.id ?? null
+    // 封面照片也在序列里（它同时是第 1 页），补齐时不该跳过它，否则会打乱"紧跟其后"的顺序
     const usedElsewhere = new Set(
       document.pages.filter((candidate) => candidate.locked && candidate.id !== page.id).flatMap(photoIdsOn)
     )
@@ -88,7 +88,7 @@ export function switchPagePattern(
     for (const [index, photo] of document.photos.entries()) {
       if (extraIds.length === missing) break
       if (index <= lastIndex || index >= ceiling) continue
-      if (photo.id === coverId || usedElsewhere.has(photo.id)) continue
+      if (usedElsewhere.has(photo.id)) continue
       extraIds.push(photo.id)
     }
     if (extraIds.length < missing) {

@@ -46,8 +46,10 @@ function expectHealed(document: ProjectDocument, remaining: readonly string[]): 
     }
   }
   const placed = flatPhotoIds(document)
-  expect(placed).toEqual(remaining)
-  expect(new Set(placed).size).toBe(placed.length)
+  // 封面照片在全书出现两次（封面页 + 自己那一页），其余照片各一次
+  const coverId = document.meta.coverPhotoId ?? document.photos[0]?.id ?? null
+  expect(placed).toEqual(coverId === null ? [...remaining] : [coverId, ...remaining])
+  expect(new Set(placed).size).toBe(remaining.length)
   expect(validateProject(structuredClone(document), lookupFor(template)).status).toBe('valid')
 }
 

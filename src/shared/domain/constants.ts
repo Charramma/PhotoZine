@@ -83,6 +83,13 @@ export const ORIENTATION_BOUNDS = { portrait: 0.95, landscape: 1.05 } as const
 export const PROJECT_NAME_MAX_LENGTH = 60
 
 /**
+ * 照片主名长度上限（不含扩展名，FR-PHOTO-04 的重命名输入框与命令层共用这一个口径）：
+ * 留足空间给项目路径 + `photos/` + 派生的 `derived/heic/<uuid>.jpg`，
+ * 避免撞 Windows 的 260 字符路径墙（超过时 sharp 与 rename 都会以 ENOENT/ENAMETOOLONG 收场）。
+ */
+export const PHOTO_NAME_MAX_LENGTH = 80
+
+/**
  * 新建项目的默认值（FR-PROJ-01）：空文档从哪份模板、哪个尺寸开始。
  * 模板 id 只在这里出现一次，新建流程与脚本夹具都从同一处取口径（测试夹具是独立文件，由校验器兜底）。
  */

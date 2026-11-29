@@ -79,8 +79,11 @@ function expectNoBrokenLayout(document: ProjectDocument, template: Template): vo
       if (text.kind === 'photo-description') expect(known.has(text.photoId)).toBe(true)
     }
   }
-  const placed = flatPhotoIds(document)
-  expect(new Set(placed).size).toBe(placed.length)
+  // 封面照片允许在全书出现两次（封面页 + 自己那一页），其余照片只允许一次
+  const coverId = document.meta.coverPhotoId
+  const counts = new Map<string, number>()
+  for (const id of flatPhotoIds(document)) counts.set(id, (counts.get(id) ?? 0) + 1)
+  for (const [id, times] of counts) expect(times, `${id} 出现 ${times} 次`).toBeLessThanOrEqual(id === coverId ? 2 : 1)
   expect(validateProject(structuredClone(document), lookupFor(template)).status).toBe('valid')
 }
 
@@ -99,7 +102,8 @@ describe('保留照片与描述', () => {
       { key: 'caption-1', kind: 'photo-description', photoId: photoAt(photos, 1).id },
       { key: 'caption-2', kind: 'photo-description', photoId: photoAt(photos, 2).id }
     ])
-    expect(flatPhotoIds(result.document)).toEqual(photos.map((photo) => photo.id))
+    // 第 1 页是封面（书里唯一出现两次的照片），之后才是正文顺序
+    expect(flatPhotoIds(result.document)).toEqual([photoAt(photos, 0).id, ...photos.map((photo) => photo.id)])
     expectNoBrokenLayout(result.document, editor)
   })
 
@@ -110,9 +114,11 @@ describe('保留照片与描述', () => {
     if (!result.ok) throw new Error(result.reason)
 
     expect(result.displacedPhotoIds).toEqual([photoAt(photos, 2).id, photoAt(photos, 3).id])
-    const switched = result.document.pages.find((candidate) => candidate.patternId === 'essay')
+    // 重排后封面也占一页"essay"，所以按"锁定的那一页"认它，不按版式找第一个
+    const switched = result.document.pages.find((candidate) => candidate.patternId === 'essay' && candidate.locked)
     expect(switched?.slots.map((slot) => slot.photoId)).toEqual([photoAt(photos, 1).id])
-    expect(flatPhotoIds(result.document)).toEqual(photos.map((photo) => photo.id))
+    // 第 1 页是封面（书里唯一出现两次的照片），之后才是正文顺序
+    expect(flatPhotoIds(result.document)).toEqual([photoAt(photos, 0).id, ...photos.map((photo) => photo.id)])
     expectNoBrokenLayout(result.document, editor)
   })
 
@@ -188,7 +194,8 @@ describe('旅行纪实模板', () => {
       { key: 'caption-1', kind: 'photo-description', photoId: photoAt(photos, 1).id },
       { key: 'caption-2', kind: 'photo-description', photoId: photoAt(photos, 2).id }
     ])
-    expect(flatPhotoIds(result.document)).toEqual(photos.map((photo) => photo.id))
+    // 第 1 页是封面（书里唯一出现两次的照片），之后才是正文顺序
+    expect(flatPhotoIds(result.document)).toEqual([photoAt(photos, 0).id, ...photos.map((photo) => photo.id)])
     expectNoBrokenLayout(result.document, travel)
   })
 })

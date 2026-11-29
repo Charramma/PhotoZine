@@ -293,6 +293,73 @@ describe('保存项目', () => {
     expect(await saveProject(root, makeDocument())).toEqual({ kind: 'not-open' })
   })
 
+  it('照片改名：按前后文档的差集重命名 photos/ 里的文件，字节与顺序都不受影响', async () => {
+    const root = await makeProjectRoot()
+    const project = await openOk(root)
+    const target = project.document.photos[0]
+    const renamed = {
+      ...project.document,
+      photos: project.document.photos.map((photo) =>
+        photo.id === target?.id ? { ...photo, fileName: '海边日落.jpg' } : photo
+      )
+    }
+
+    const saved = await savedOk(root, renamed)
+    const photoDir = path.join(root, PROJECT_DIRS.photos)
+    expect(saved.photos[0]?.fileName).toBe('海边日落.jpg')
+    expect(await readText(path.join(photoDir, '海边日落.jpg'))).toBe('原始字节')
+    expect(await exists(path.join(photoDir, target?.fileName ?? '×'))).toBe(false)
+    const onDisk = projectDocumentSchema.parse(await readJson(dataPath(root)))
+    expect(onDisk.photos.map((photo) => photo.fileName)).toEqual(saved.photos.map((photo) => photo.fileName))
+  })
+
+  it('改名可逆：撤销只是把文档换回旧快照，再存一次文件就改回来', async () => {
+    const root = await makeProjectRoot()
+    const project = await openOk(root)
+    const target = project.document.photos[0]
+    const renamed = {
+      ...project.document,
+      photos: project.document.photos.map((photo) =>
+        photo.id === target?.id ? { ...photo, fileName: '临时名.jpg' } : photo
+      )
+    }
+    await savedOk(root, renamed)
+    await savedOk(root, project.document)
+
+    const photoDir = path.join(root, PROJECT_DIRS.photos)
+    expect(await exists(path.join(photoDir, target?.fileName ?? '×'))).toBe(true)
+    expect(await exists(path.join(photoDir, '临时名.jpg'))).toBe(false)
+  })
+
+  it('目标名已被占用时拒绝保存，并把本批已改的文件回滚到旧名', async () => {
+    const root = await makeProjectRoot()
+    const project = await openOk(root)
+    const [first, second] = project.document.photos
+    const photoDir = path.join(root, PROJECT_DIRS.photos)
+    await writeText(path.join(photoDir, '占位.jpg'), '别的文件')
+
+    const next = {
+      ...project.document,
+      photos: project.document.photos.map((photo) =>
+        photo.id === first?.id ? { ...photo, fileName: '先改的.jpg' } : photo
+      )
+    }
+    const clash = {
+      ...next,
+      photos: next.photos.map((photo) =>
+        photo.id === second?.id ? { ...photo, fileName: '占位.jpg' } : photo
+      )
+    }
+
+    const outcome = await saveProject(root, clash)
+    expect(outcome.kind).toBe('refused')
+    if (outcome.kind === 'refused') expect(outcome.reason).toContain('占位.jpg')
+    expect(await exists(path.join(photoDir, '先改的.jpg'))).toBe(false)
+    expect(await exists(path.join(photoDir, first?.fileName ?? '×'))).toBe(true)
+    expect(await readText(path.join(photoDir, '占位.jpg'))).toBe('别的文件')
+    expect(projectDocumentSchema.parse(await readJson(dataPath(root))).photos[0]?.fileName).toBe(first?.fileName)
+  })
+
   it('保存后再打开：重启顺序与内容不变（FR-ORDER-01 前置）', async () => {
     const root = await makeProjectRoot()
     const project = await openOk(root)

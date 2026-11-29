@@ -22,9 +22,7 @@ import {
   movePhotoInDocument,
   sameOrder,
   sortPhotosInDocument,
-  type PhotoSortBy,
-  type PhotoSortSpec,
-  type SortDirection
+  type PhotoSortSpec
 } from '@shared/domain/project/ordering'
 import type { PageItem, PhotoItem } from '@shared/domain/project/schema'
 import { countCharacters } from '@shared/domain/project/schema'
@@ -36,6 +34,7 @@ import { applyDocumentCommand, runRemovePhotos, runToggleStarred } from '../stor
 import { useEditorUi } from '../store/editorUi'
 import { useProjectSession } from '../store/projectSession'
 import { ConfirmDialog } from './ConfirmDialog'
+import { SORT_BY_LABEL, SORT_DIRECTION_LABEL, SortMenu } from './SortMenu'
 import styles from './PhotoList.module.css'
 
 /**
@@ -44,9 +43,6 @@ import styles from './PhotoList.module.css'
  *
  * 对外没有 props：文档、选中项与只读降级都来自 store，调用方只管把它放进左栏。
  */
-
-const SORT_BY_LABEL: Record<PhotoSortBy, string> = { takenAt: '拍摄时间', fileName: '文件名' }
-const SORT_DIRECTION_LABEL: Record<SortDirection, string> = { asc: '升序', desc: '降序' }
 
 /** 没有会话时的空列表：稳定的空引用，免得每次渲染都让 memo 失效 */
 const NO_PHOTOS: PhotoItem[] = []
@@ -245,37 +241,12 @@ export function PhotoList() {
   return (
     <div className={styles.shell}>
       <div className={styles.toolbar} data-smoke="photo-sort-bar">
-        <div className={styles.group} role="group" aria-label="排序依据">
-          {(Object.keys(SORT_BY_LABEL) as PhotoSortBy[]).map((by) => (
-            <button
-              key={by}
-              type="button"
-              className={spec.by === by ? styles.on : undefined}
-              aria-pressed={spec.by === by}
-              onClick={() => setSpec((current) => ({ ...current, by }))}
-              data-smoke={`sort-by-${by}`}
-            >
-              {SORT_BY_LABEL[by]}
-            </button>
-          ))}
-        </div>
-        <div className={styles.group} role="group" aria-label="排序方向">
-          {(Object.keys(SORT_DIRECTION_LABEL) as SortDirection[]).map((direction) => (
-            <button
-              key={direction}
-              type="button"
-              className={spec.direction === direction ? styles.on : undefined}
-              aria-pressed={spec.direction === direction}
-              onClick={() => setSpec((current) => ({ ...current, direction }))}
-              data-smoke={`sort-direction-${direction}`}
-            >
-              {SORT_DIRECTION_LABEL[direction]}
-            </button>
-          ))}
-        </div>
-        <button type="button" onClick={requestSort} disabled={!writable || photos.length < 2} data-smoke="sort-apply">
-          自动排序
-        </button>
+        <SortMenu
+          spec={spec}
+          onChange={setSpec}
+          onAutoSort={requestSort}
+          autoSortDisabled={!writable || photos.length < 2}
+        />
       </div>
 
       {notice !== null && (
@@ -501,6 +472,9 @@ function Ghost({ photo, index }: { photo: PhotoItem; index: number }) {
 /**
  * 缩略图只取 `thumbnails/` 档（AGENTS.md §4.9）。文件缺失时留占位不显示破图，
  * 由列表的补齐任务重建；`version` 变化时换查询串让浏览器重新取一次（FR-PHOTO-06）。
+ *
+ * 不叠 `loading="lazy"`：列表已经按可见区间虚拟滚动，挂载出来的行本来就没几张图，
+ * 再让浏览器按视口延迟加载只会在窗口被遮挡/最小化时把请求悬在半空（图永远不完成）。
  */
 function Thumbnail({ photo, version }: { photo: PhotoItem; version: number }) {
   const url = pzfileUrl(PZFILE_ROOT_PROJECT, derivedPath(PROJECT_DIRS.thumbnails, photo.id))
@@ -518,7 +492,6 @@ function Thumbnail({ photo, version }: { photo: PhotoItem; version: number }) {
         alt=""
         width={PHOTO_LIST.thumbEdgePx}
         height={PHOTO_LIST.thumbEdgePx}
-        loading="lazy"
         onError={() => setFailed(true)}
       />
     </span>

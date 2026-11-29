@@ -11,6 +11,8 @@ import { resolveOverflow } from './overflow'
  * - **连续前缀**：每页只取剩余序列开头的一张到几张照片，页与页之间因此不可能乱序（硬要求 1）。
  * - **锁定页是分水岭**：锁定的页原样保留，并按"它用的最靠前那张照片在原序列里的位置"把剩余照片
  *   分桶，各桶独立排版（硬要求 7、§4.2.3）。
+ * - **封面照片在正文里保留一份**：它既是封面，也按顺序留在自己那一页（FR-PHOTO-05），
+ *   于是同一张照片在全书出现两次 —— 这是"一张照片全书只出现一次"的唯一例外。
  * - **打分只在模板声明的权重里做**（§4.2.2）：空槽、朝向不匹配、长宽比不匹配、`clip` 截断，
  *   以及"一次消化更多照片"与"重点照片进照片占比更大的页"两个收益项。代码里不出现第二个数值来源。
  *
@@ -340,16 +342,21 @@ export function computeLayout(document: ProjectDocument, template: Template): La
     }
   }
 
-  // 封面：未设 `coverPhotoId` 回落首张（§4.2.4）；已被锁定页用掉的图不当封面，也不在内页重复出现
-  const coverCandidate = document.meta.coverPhotoId ?? (photos[0]?.id ?? null)
-  const coverPhoto =
-    coverCandidate !== null && !usedByLocked.has(coverCandidate) ? photos.find((photo) => photo.id === coverCandidate) ?? null : null
+  // 封面：未设 `coverPhotoId` 回落首张（§4.2.4）。
+  //
+  // 封面照片**不从正文序列里扣掉**：它既上第 1 页封面（文字是项目名与副标题），也留在它自己
+  // 那一页（文字是它的描述）。扣掉的话，被设成封面的那张照片的描述就再没有地方显示 ——
+  // 这正是 FR-PHOTO-05 要解决的事。同一张照片因此是全书唯一允许出现两次的照片。
+  //
+  // 例外是"锁定页已经占着封面版式"：那一页就是这本书的脸（用户手改优先），再排一张只会得到
+  // 两张封面，所以这里不再另排封面页。它的照片也因此留在锁定页里，不进正文池（照旧规则）。
+  const lockedCover = coverPattern === undefined ? undefined : lockedPages.find((page) => page.patternId === coverPattern.id)
+  const coverCandidate = lockedCover !== undefined ? null : (document.meta.coverPhotoId ?? (photos[0]?.id ?? null))
+  const coverPhoto = coverCandidate === null ? null : photos.find((photo) => photo.id === coverCandidate) ?? null
   const cover = coverPhoto !== null && coverPattern !== undefined ? planCover(coverPattern, coverPhoto, template, document, patterns) : null
 
-  // 从池子里扣掉的是"封面页真的用了的那几张"，而不是"那张候选封面图"：
-  // 没有封面版式时它照样参与正文排版，不会凭空少一张
-  const usedByCover = new Set(cover?.judged.photoIds.filter((photoId): photoId is string => photoId !== null) ?? [])
-  const pool = photos.filter((photo) => !usedByCover.has(photo.id) && !usedByLocked.has(photo.id))
+  // 池子里只扣锁定页占用的照片：它们已经在锁定页里出现过，不能再被自动页排一次
+  const pool = photos.filter((photo) => !usedByLocked.has(photo.id))
   const walls: number[] = []
   for (const locked of lockedPages) walls.push(wallIndex(locked, indexOfPhoto, walls[walls.length - 1] ?? 0))
 

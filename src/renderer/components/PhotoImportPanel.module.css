@@ -92,3 +92,26 @@
   border: 1px solid var(--pz-ui-border);
   border-radius: var(--pz-ui-radius);
 }
+
+/* 文件拖到窗口上时的落点提示：整窗虚线框 + 一句"松开即可"，
+   只在拖拽期间出现，不参与命中（pointer-events: none 让 drop 落在原目标上） */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--pz-ui-z-drop);
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--pz-ui-accent);
+  border-radius: var(--pz-ui-radius-lg);
+  background: var(--pz-ui-accent-soft);
+  pointer-events: none;
+}
+
+.overlayLabel {
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: var(--pz-ui-surface);
+  box-shadow: var(--pz-ui-shadow-md);
+  font-size: 13px;
+  color: var(--pz-ui-text);
+}

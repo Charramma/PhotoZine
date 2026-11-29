@@ -17,54 +17,299 @@
   box-shadow: var(--pz-ui-shadow-sm);
 }
 
+/*
+ * 工具条分两行：上面一行是"看哪一页、看多大"，下面一行是"改版面、出成品"。
+ * 高密度按钮统一 30px 高、12px 字，与左栏排序菜单同一密度；一行里只留一个实心主动作。
+ */
 .toolbar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
+  flex-direction: column;
+  gap: 8px;
   padding: 0 2px 10px;
   border-bottom: 1px solid var(--pz-ui-border);
 }
 
-.group {
+.bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
+/* 分段控件：同一件事的几档操作共用一个外壳，比并排三个按钮更容易读懂 */
+.segmented {
+  display: inline-flex;
+  align-items: stretch;
+  height: 30px;
+  border: 1px solid var(--pz-ui-border);
+  border-radius: var(--pz-ui-radius);
+  background: var(--pz-ui-surface);
+  overflow: hidden;
+}
+
+.segmented > * + * {
+  border-left: 1px solid var(--pz-ui-border);
+}
+
+.segmented button {
+  min-width: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.segmented button:hover:not(:disabled) {
+  background: var(--pz-ui-subtle);
+  box-shadow: none;
+}
+
+.segmented button:active:not(:disabled) {
+  transform: none;
+  background: var(--pz-ui-placeholder);
+}
+
+.segmented button:disabled {
+  background: transparent;
+  color: var(--pz-ui-border-strong);
+}
+
+/* 外壳裁掉了外描边，聚焦环改成内描边才看得见 */
+.segmented button:focus-visible {
+  outline: 2px solid var(--pz-ui-accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+/* 页码与缩放比例是只读读数：数字固定宽度，翻页时不会左右跳。
+   这里不能用 flex —— 文本节点会变成独立 flex 项，`第 ` 末尾的空格会被吃掉 */
 .counter,
 .zoom {
-  padding: 3px 10px;
-  border: 1px solid var(--pz-ui-border);
-  border-radius: 999px;
-  background: var(--pz-ui-subtle);
-  font-family: var(--pz-ui-mono);
+  display: inline-block;
+  padding: 0 9px;
+  line-height: 28px;
   font-size: 12px;
   color: var(--pz-ui-muted);
   text-align: center;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.counter {
+  min-width: 76px;
+}
+
+/* 只有数字用等宽：中英混排时整句都用等宽字体会让"第/页"两侧的间距发虚 */
+.counterNow {
+  font-family: var(--pz-ui-mono);
+  font-weight: 600;
+  color: var(--pz-ui-text);
+}
+
+.zoom {
+  min-width: 56px;
+  font-family: var(--pz-ui-mono);
+}
+
+.jumpGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .jumpLabel {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--pz-ui-muted);
 }
 
 .jump {
-  width: 64px;
+  width: 52px;
+  height: 30px;
+  padding: 0 4px;
+  font-family: var(--pz-ui-mono);
+  font-size: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 数字框的上下箭头会随焦点进出改变宽度，这里去掉；输入后按 Enter 或点右侧按钮 */
+.jump::-webkit-outer-spin-button,
+.jump::-webkit-inner-spin-button {
+  margin: 0;
+  -webkit-appearance: none;
+}
+
+.action,
+.iconButton {
+  height: 30px;
+  font-size: 12px;
+  font-weight: 500;
+  gap: 5px;
+}
+
+.action {
+  padding: 0 11px;
+}
+
+/* 图标按钮：只留图形，动作由 title / aria-label 说清楚 */
+.iconButton {
+  width: 30px;
+  padding: 0;
+}
+
+/* 自动排版是这一行里唯一会大改文档的动作，用深一档的描边把它与页面开关分开 */
+.strongAction {
+  border-color: var(--pz-ui-border-strong);
+  font-weight: 600;
+}
+
+.locked {
+  border-color: var(--pz-ui-border-strong);
+  background: var(--pz-ui-subtle);
+  font-weight: 600;
+}
+
+/* 删除能撤销，但仍要让人停一下：只在悬停时才变色 */
+.danger:hover:not(:disabled) {
+  border-color: #e3c6c2;
+  background: #fdf4f3;
+  color: var(--pz-ui-fail);
+  box-shadow: none;
+}
+
+/* 导出是整块面板唯一的主动作，用实心黑底收住视线 */
+.primary {
+  padding: 0 14px;
+  border-color: var(--pz-ui-text);
+  background: var(--pz-ui-text);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.primary:hover:not(:disabled) {
+  border-color: #000000;
+  background: #000000;
+  color: #ffffff;
+}
+
+.primary:disabled {
+  border-color: var(--pz-ui-border);
+  background: #f7f6f4;
+  color: var(--pz-ui-muted);
 }
 
 .switch {
-  max-width: 180px;
+  height: 30px;
+  max-width: 168px;
+  padding: 0 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.switch:disabled {
+  cursor: not-allowed;
+}
+
+/* 一行里左边是"改文档"，右边是"出成品"；分组整体靠右，窗窄换行时也整块右对齐 */
+.group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pushRight {
+  margin-left: auto;
+}
+
+/*
+ * 页脚只放"看"的操作：翻页贴左，缩放靠右，两端对齐。
+ * （不硬做"翻页居中"：缩放簇本身就占两百多像素，居中会把两者挤在一起；
+ * 两端对齐在最小窗口 1280 下也只是整块换行，不会重叠。）
+ */
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 换行到第二行时仍然靠右 */
+.viewGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--pz-ui-border);
+}
+
+.icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .status {
-  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   color: var(--pz-ui-muted);
+}
+
+.statusDot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--pz-ui-pending);
+}
+
+.statusDot[data-tone='busy'] {
+  animation: statusPulse 1.1s ease-in-out infinite;
+}
+
+.statusDot[data-tone='error'] {
+  background: var(--pz-ui-fail);
+}
+
+@keyframes statusPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .statusDot[data-tone='busy'] {
+    animation: none;
+  }
 }
 
 .badges {
