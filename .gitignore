@@ -12,6 +12,10 @@ release*/
 .vitest-cache/
 coverage/
 
+# 文档只保留 README.md 入库；其余说明、设计稿、需求与交接笔记仅在本机保留
+*.md
+!README.md
+
 # 日志与本机痕迹
 *.log
 .screenshots/
