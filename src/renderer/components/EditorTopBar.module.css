@@ -1,11 +1,12 @@
 .bar {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   border: 1px solid var(--pz-ui-border);
-  border-radius: var(--pz-ui-radius);
-  background: var(--pz-ui-surface);
-  padding: 10px 14px;
+  border-radius: var(--pz-ui-radius-lg);
+  background: linear-gradient(180deg, #ffffff 0%, #fdfcfa 100%);
+  padding: 12px 18px;
+  box-shadow: var(--pz-ui-shadow-sm);
 }
 
 .row {
@@ -16,9 +17,21 @@
 }
 
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
   white-space: nowrap;
+}
+
+.brand::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--pz-ui-accent);
+  box-shadow: 0 0 0 3px var(--pz-ui-accent-soft);
 }
 
 .identity {
@@ -28,9 +41,14 @@
 }
 
 .path {
+  justify-self: start;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--pz-ui-subtle);
   color: var(--pz-ui-muted);
   font-family: var(--pz-ui-mono);
-  font-size: 12px;
+  font-size: 11px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -47,10 +65,35 @@
   gap: 6px;
 }
 
-.savePending {
-  color: var(--pz-ui-pending);
+/* 保存状态做成状态胶囊：颜色只表达"已保存/保存中/失败"（AGENTS.md §4.7） */
+.savePending,
+.saveOk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
   font-size: 12px;
   white-space: nowrap;
+}
+
+.savePending {
+  background: #f8f4e3;
+  color: var(--pz-ui-pending);
+}
+
+.saveOk {
+  background: #edf4ef;
+  color: #2c6b4b;
+}
+
+.saveOk::before,
+.savePending::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .saveFail {
@@ -58,16 +101,12 @@
   font-size: 12px;
 }
 
-.saveOk {
-  color: var(--pz-ui-muted);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
 .readOnly {
   margin: 0;
-  padding: 4px 10px;
+  padding: 8px 12px;
   border-left: 3px solid var(--pz-ui-pending);
+  border-radius: 8px;
+  background: #fbf6e3;
   color: var(--pz-ui-pending);
   font-size: 13px;
 }

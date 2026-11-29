@@ -1,19 +1,22 @@
 .dialog {
   width: min(520px, calc(100vw - 32px));
   border: 1px solid var(--pz-ui-border);
-  border-radius: var(--pz-ui-radius);
+  border-radius: var(--pz-ui-radius-lg);
   background: var(--pz-ui-surface);
   color: var(--pz-ui-text);
-  padding: 18px;
+  padding: 22px 24px;
+  box-shadow: var(--pz-ui-shadow-md);
 }
 
 .dialog::backdrop {
-  background: rgb(0 0 0 / 32%);
+  background: rgba(23, 22, 20, 0.34);
+  backdrop-filter: blur(3px);
 }
 
 .title {
   margin: 0 0 14px;
-  font-size: 16px;
+  font-size: 17px;
+  font-weight: 600;
 }
 
 .body {

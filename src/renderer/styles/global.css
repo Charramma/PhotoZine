@@ -10,7 +10,9 @@ body,
 
 body {
   margin: 0;
-  background: var(--pz-ui-bg);
+  background:
+    radial-gradient(1100px 560px at 10% -12%, #ffffff 0%, transparent 62%),
+    var(--pz-ui-bg);
   color: var(--pz-ui-text);
   font-family: var(--pz-ui-font);
   font-size: 14px;
@@ -18,31 +20,113 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+::selection {
+  background: var(--pz-ui-accent-soft);
+}
+
+/* 细滚动条：编辑器里长列表与长面板很多，默认滚动条会打断版面 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #d3cfc8 transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: #d3cfc8;
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: #b9b4ab;
+  background-clip: padding-box;
+}
+
 button {
-  font: inherit;
-  padding: 6px 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 14px;
   border: 1px solid var(--pz-ui-border);
   border-radius: var(--pz-ui-radius);
   background: var(--pz-ui-surface);
   color: var(--pz-ui-text);
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
+  transition:
+    background-color var(--pz-ui-ease),
+    border-color var(--pz-ui-ease),
+    box-shadow var(--pz-ui-ease),
+    color var(--pz-ui-ease),
+    transform var(--pz-ui-ease);
 }
 
 button:hover:not(:disabled) {
-  border-color: var(--pz-ui-muted);
+  border-color: var(--pz-ui-border-strong);
+  background: #fbfaf8;
+  box-shadow: var(--pz-ui-shadow-sm);
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+button:focus-visible {
+  outline: none;
+  border-color: var(--pz-ui-accent);
+  box-shadow: var(--pz-ui-ring);
 }
 
 button:disabled {
   color: var(--pz-ui-muted);
+  background: #f7f6f4;
   cursor: not-allowed;
 }
 
 input,
-select {
+select,
+textarea {
   font: inherit;
-  padding: 5px 8px;
+  padding: 7px 10px;
   border: 1px solid var(--pz-ui-border);
   border-radius: var(--pz-ui-radius);
   background: var(--pz-ui-surface);
   color: var(--pz-ui-text);
+  transition:
+    background-color var(--pz-ui-ease),
+    border-color var(--pz-ui-ease),
+    box-shadow var(--pz-ui-ease);
+}
+
+input:hover:not(:disabled),
+select:hover:not(:disabled),
+textarea:hover:not(:disabled) {
+  border-color: var(--pz-ui-border-strong);
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none;
+  border-color: var(--pz-ui-accent);
+  box-shadow: var(--pz-ui-ring);
+}
+
+/* 对话框遮罩统一做一层轻微虚化，让背后的编辑器退到次要层级 */
+dialog::backdrop {
+  background: rgba(23, 22, 20, 0.34);
+  backdrop-filter: blur(3px);
 }

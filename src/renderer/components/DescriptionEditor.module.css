@@ -31,16 +31,21 @@
 
 .editable {
   min-height: 140px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--pz-ui-border);
   border-radius: var(--pz-ui-radius);
   background: var(--pz-ui-surface);
-  line-height: 1.6;
+  line-height: 1.7;
   outline: none;
+  transition:
+    border-color var(--pz-ui-ease),
+    box-shadow var(--pz-ui-ease),
+    background-color var(--pz-ui-ease);
 }
 
 .editable:focus {
-  border-color: var(--pz-ui-muted);
+  border-color: var(--pz-ui-accent);
+  box-shadow: var(--pz-ui-ring);
 }
 
 /* 只读降级时如实显出不能改的样子，原因由项目状态条常驻说明（AGENTS.md §3.6） */

@@ -1,16 +1,18 @@
 :root {
   /* 编辑界面中性色，文字以黑色为主，颜色只用于状态区分（AGENTS.md §4.7） */
-  --pz-ui-bg: #f6f6f5;
+  --pz-ui-bg: #f4f2ee;
   --pz-ui-surface: #ffffff;
-  --pz-ui-border: #e2e1df;
-  --pz-ui-text: #141414;
-  --pz-ui-muted: #6d6b67;
+  --pz-ui-border: #e4e1dc;
+  --pz-ui-border-strong: #cdc9c2;
+  --pz-ui-text: #171614;
+  --pz-ui-muted: #716e68;
   --pz-ui-ok: #1f7a4d;
   --pz-ui-fail: #a8322b;
   --pz-ui-pending: #8a7c20;
 
-  --pz-ui-radius: 6px;
-  --pz-ui-gap: 16px;
+  --pz-ui-radius: 8px;
+  --pz-ui-radius-lg: 14px;
+  --pz-ui-gap: 18px;
   /* 左栏（照片列表）宽度：列表要能看清文件名与摘要，又不能挤走预览区 */
   --pz-rail-width: 390px;
   /* 右栏（描述编辑）宽度：预览是视觉重心，右栏只放编辑控件 */
@@ -18,8 +20,16 @@
   --pz-ui-selected: #eef1f4;
   --pz-ui-target: #e7ebef;
   /* 输入框/只读块的淡底与主操作按钮；主操作是唯一允许的强调色 */
-  --pz-ui-subtle: #f1f0ee;
+  --pz-ui-subtle: #f2f0ed;
+  --pz-ui-placeholder: #ece9e4;
   --pz-ui-accent: #2f5d8a;
+  --pz-ui-accent-soft: rgba(47, 93, 138, 0.12);
   --pz-ui-font: system-ui, 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
   --pz-ui-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+
+  /* 统一的层次与节奏：面板靠极浅阴影浮起，交互反馈统一 160ms */
+  --pz-ui-shadow-sm: 0 1px 2px rgba(23, 22, 20, 0.05), 0 2px 8px rgba(23, 22, 20, 0.04);
+  --pz-ui-shadow-md: 0 2px 6px rgba(23, 22, 20, 0.05), 0 12px 32px rgba(23, 22, 20, 0.09);
+  --pz-ui-ring: 0 0 0 3px var(--pz-ui-accent-soft);
+  --pz-ui-ease: 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }

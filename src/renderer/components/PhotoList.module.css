@@ -56,6 +56,7 @@
   border: 1px solid var(--pz-ui-border);
   border-radius: var(--pz-ui-radius);
   background: var(--pz-ui-surface);
+  box-shadow: inset 0 1px 2px rgba(23, 22, 20, 0.04);
 }
 
 .canvas {
@@ -75,10 +76,16 @@
   padding: 0 8px 0 4px;
   border-bottom: 1px solid var(--pz-ui-border);
   background: var(--pz-ui-surface);
+  transition: background-color var(--pz-ui-ease);
+}
+
+.row:hover {
+  background: #fbfaf8;
 }
 
 .selected {
   background: var(--pz-ui-selected);
+  box-shadow: inset 2px 0 0 var(--pz-ui-text);
 }
 
 /* 拖拽经过的行：插入位置指示（FR-ORDER-01） */
@@ -119,13 +126,15 @@
   gap: 10px;
   padding: 0;
   border: none;
+  border-radius: 6px;
   background: transparent;
   text-align: left;
 }
 
 .pick:hover:not(:disabled) {
   border-color: transparent;
-  background: var(--pz-ui-selected);
+  background: transparent;
+  box-shadow: none;
 }
 
 /* 行内移除入口：低存在感，悬停才显色，不与"选中"抢注意力（AGENTS.md §4.7） */
@@ -198,9 +207,10 @@
   display: block;
   width: 52px;
   height: 52px;
-  border-radius: 3px;
+  border-radius: 6px;
   overflow: hidden;
   background: var(--pz-ui-placeholder);
+  box-shadow: inset 0 0 0 1px rgba(23, 22, 20, 0.06);
 }
 
 .thumbImage {
@@ -208,6 +218,11 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform var(--pz-ui-ease);
+}
+
+.row:hover .thumbImage {
+  transform: scale(1.04);
 }
 
 .meta {
@@ -249,9 +264,10 @@
 .badges em {
   font-style: normal;
   font-size: 11px;
-  padding: 1px 6px;
+  padding: 1px 7px;
   border: 1px solid var(--pz-ui-border);
   border-radius: 999px;
+  background: #fbfaf8;
   color: var(--pz-ui-muted);
 }
 

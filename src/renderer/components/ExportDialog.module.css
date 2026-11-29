@@ -6,12 +6,13 @@
 .dialog {
   width: min(600px, calc(100% - 48px));
   border: 1px solid var(--pz-ui-border);
-  border-radius: 10px;
-  padding: 20px 22px;
+  border-radius: var(--pz-ui-radius-lg);
+  padding: 22px 24px;
   background: var(--pz-ui-surface);
   color: var(--pz-ui-text);
   font-family: var(--pz-ui-font);
   font-size: 14px;
+  box-shadow: var(--pz-ui-shadow-md);
 }
 
 .dialog[open] {
