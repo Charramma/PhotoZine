@@ -6,6 +6,7 @@ import { closePrintWindow, onPrintWindowReady, openPrintWindow } from '../api/pr
 import { DescriptionEditor } from '../components/DescriptionEditor'
 import { EditorTopBar } from '../components/EditorTopBar'
 import { PageSettingsPanel } from '../components/PageSettingsPanel'
+import { PhotoDetailPanel } from '../components/PhotoDetailPanel'
 import { PhotoImportPanel } from '../components/PhotoImportPanel'
 import { PhotoList } from '../components/PhotoList'
 import { PreviewPanel } from '../components/PreviewPanel'
@@ -119,6 +120,10 @@ export function EditorView() {
         <section className={styles.panel} data-smoke="desc-panel">
           <h2 className={styles.panelTitle}>描述</h2>
           <DescriptionEditor />
+        </section>
+
+        <section className={styles.panel}>
+          <PhotoDetailPanel />
         </section>
 
         <details className={styles.dev}>

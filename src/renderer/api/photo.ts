@@ -17,6 +17,11 @@ export function pickPhotoFiles(): Promise<{ files: string[] }> {
   return window.pz.invoke('dialog:pick-photos')
 }
 
+/** 在系统文件管理器中定位项目内的照片拷贝（FR-PHOTO-04） */
+export function revealPhoto(root: string, fileName: string): Promise<{ revealed: boolean; reason?: string }> {
+  return window.pz.invoke('photo:reveal', { root, fileName })
+}
+
 /** 拖进窗口的文件对应的磁盘路径；取不到（非本地文件）返回 null */
 export function filePathOf(file: File): string | null {
   return window.pz.sourcePathOfDroppedFile(file)

@@ -539,7 +539,15 @@ async function runDescriptionChecks(editorSession) {
     })
     await callInEditor(editorSession, 'project:save', {
       root: projectRoot,
-      document: { ...opened.project.document, photos: imported.photos }
+      document: {
+        ...opened.project.document,
+        // 给两张照片补上拍摄信息，供 FR-DESC-02 的"插入拍摄信息"断言使用（导入的合成图没有 EXIF）
+        photos: imported.photos.map((photo) => ({
+          ...photo,
+          takenAt: '2026-10-01T12:00:00.000Z',
+          camera: 'iPhone 15 Pro'
+        }))
+      }
     })
     await callInEditor(editorSession, 'project:close', { root: projectRoot })
     await callInEditor(editorSession, 'project:open', { root: projectRoot })
@@ -684,6 +692,20 @@ async function runDescriptionChecks(editorSession) {
 
     await pickRow(1)
     const other = await descState(editorSession)
+
+    // FR-DESC-02：在已有文字后插入"日期 · 相机"，不覆盖原有内容
+    await editInEditor(editorSession, `toEnd(); document.execCommand('insertText', false, '图注')`)
+    await waitForSaved(editorSession)
+    await editorSession.evaluate(`document.querySelector('[data-smoke="desc-insert-shooting"]').click()`)
+    await waitForSaved(editorSession)
+    const insertedBlocks = (await readDisk()).photos[1].description.blocks
+    const insertedText = JSON.stringify(insertedBlocks)
+    record(
+      '插入拍摄信息把时间与相机写进描述且不覆盖已有内容（FR-DESC-02）',
+      insertedText.includes('图注') && insertedText.includes('2026年10月1日 · iPhone 15 Pro'),
+      insertedText
+    )
+
     await pickRow(0)
     const back = await descState(editorSession)
     record(
@@ -1210,6 +1232,15 @@ async function runPreviewChecks(editorSession) {
     )
     record('页面设置按所选模板与尺寸展示版式示意（FR-LAYOUT-01）', schemeCount >= 2, `${schemeCount} 个版式`)
 
+    const detailText = await editorSession.evaluate(
+      `document.querySelector('[data-smoke="photo-detail"]')?.innerText.replace(/\\s+/g, ' ') ?? ''`
+    )
+    record(
+      '照片详情展示所选照片的尺寸、时间与哈希（FR-PHOTO-04）',
+      detailText.includes('显示尺寸') && detailText.includes('拍摄时间') && detailText.includes('哈希') && detailText.includes('GPS'),
+      detailText.slice(0, 120)
+    )
+
     // 版式夹具给出确定的页序列（六个版式各一页），预览断言不依赖自动排版的具体打分
     await callInEditor(editorSession, 'project:close', { root: projectRoot })
     const disk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
@@ -1468,6 +1499,82 @@ async function runPreviewChecks(editorSession) {
         switchNotice.includes('已锁定') &&
         switchedDisk.pages.some((page) => page.patternId === 'tall-pair' && page.locked === true),
       switchNotice
+    )
+
+    // FR-LAYOUT-05：页序调整与删除页都经唯一写入口，可 Ctrl+Z 撤销
+    const manageBefore = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).pages.map(
+      (page) => page.id
+    )
+    await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-down"]').click()`)
+    const manageMoved = await waitFor(
+      '页序调整写进项目文件',
+      async () => {
+        const ids = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).pages.map(
+          (page) => page.id
+        )
+        return ids[2] === manageBefore[1] ? ids : null
+      },
+      8000
+    )
+    record(
+      '下移本页把页序写进项目文件（FR-LAYOUT-05）',
+      manageMoved[2] === manageBefore[1] && manageMoved[1] === manageBefore[2],
+      `${manageMoved.slice(0, 3).join(' / ')}`
+    )
+
+    await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-delete"]').click()`)
+    await waitFor(
+      '删除页的确认框出现',
+      async () =>
+        ((await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]') !== null`))
+          ? true
+          : null),
+      8000
+    )
+    await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]').click()`)
+    const afterDelete = await waitFor(
+      '删除本页后页数减少',
+      async () => {
+        const pages = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).pages
+        return pages.length === 5 ? pages : null
+      },
+      8000
+    )
+    record('删除本页后页数减少，照片仍留在项目里', afterDelete.length === 5, `${afterDelete.length} 页`)
+
+    // 确认框彻底关闭后再发撤销键，避免按键被"模态对话框打开"的规则挡掉
+    await waitFor(
+      '删除确认框关闭',
+      async () => ((await editorSession.evaluate(`document.querySelector('dialog[open]') === null`)) ? true : null),
+      5000
+    )
+    await editorSession.evaluate(`document.querySelector('[data-smoke="undo"]').click()`)
+    await waitFor(
+      '撤销删除后页数恢复',
+      async () => {
+        const pages = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).pages
+        return pages.length === 6 ? pages : null
+      },
+      15000
+    )
+    await editorSession.evaluate(`document.querySelector('[data-smoke="undo"]').click()`)
+    let restored = null
+    try {
+      restored = await waitFor(
+        '撤销页序调整后页序还原',
+        async () => {
+          const pages = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).pages
+          return pages.length === 6 && pages[1].id === manageBefore[1] ? pages : null
+        },
+        10000
+      )
+    } catch {
+      restored = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).pages
+    }
+    record(
+      '删除页与页序调整都能用 Ctrl+Z 撤销',
+      restored.length === 6 && restored[1].id === manageBefore[1],
+      `before=${manageBefore.slice(0, 3).join(',')} after=${restored.slice(0, 3).map((page) => page.id).join(',')}`
     )
 
     await callInEditor(editorSession, 'project:close', { root: projectRoot })

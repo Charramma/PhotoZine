@@ -16,7 +16,7 @@ import { userReason } from '@shared/domain/userError'
 import { MagazineDocumentPage, MagazineFonts } from '@shared/magazine'
 import { cancelDerived, ensurePreviews, onDerivedProgress } from '../api/derived'
 import { useTemplate } from '../hooks/useTemplate'
-import { applyDocumentCommand, runAutoLayout, runSwitchPagePattern } from '../store/documentCommands'
+import { applyDocumentCommand, runAutoLayout, runMovePage, runRemovePage, runSwitchPagePattern } from '../store/documentCommands'
 import { useEditorUi } from '../store/editorUi'
 import { useProjectSession } from '../store/projectSession'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -122,6 +122,7 @@ export function PreviewPanel() {
   const [zoom, setZoom] = useState<number>(EDITOR_PREVIEW.zoom)
   const [jumpValue, setJumpValue] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
+  const [confirmRemovePage, setConfirmRemovePage] = useState(false)
   const [pendingReport, setPendingReport] = useState<LayoutReport | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
   const stageRef = useRef<HTMLDivElement>(null)
@@ -295,6 +296,25 @@ export function PreviewPanel() {
     applyDocumentCommand((current) => setPageLocked(current, page.id, !page.locked), {
       label: page.locked ? '解锁页面' : '锁定页面'
     })
+  }, [page])
+
+  /** 页面管理（FR-LAYOUT-05）：移动后让视图跟着被移动的这一页走 */
+  const moveCurrentPage = useCallback(
+    (delta: -1 | 1) => {
+      if (page === undefined) return
+      if (!runMovePage(page.id, delta)) return
+      setRequestedIndex(clamp(pageIndex + delta, 0, Math.max(pageCount - 1, 0)))
+      setNotice(delta < 0 ? '本页已上移，可 Ctrl+Z 撤销' : '本页已下移，可 Ctrl+Z 撤销')
+    },
+    [page, pageCount, pageIndex]
+  )
+
+  const removeCurrentPage = useCallback(() => {
+    setConfirmRemovePage(false)
+    if (page === undefined) return
+    if (runRemovePage(page.id)) {
+      setNotice('已删除本页；照片仍留在项目里，可以用 Ctrl+Z 撤销')
+    }
   }, [page])
 
   const requestAutoLayout = useCallback(() => {
@@ -505,6 +525,34 @@ export function PreviewPanel() {
               {page.locked ? '解除锁定' : '锁定本页'}
             </button>
           )}
+          {page !== undefined && (
+            <>
+              <button
+                type="button"
+                onClick={() => moveCurrentPage(-1)}
+                disabled={!writable || pageIndex === 0}
+                data-smoke="preview-page-up"
+              >
+                上移本页
+              </button>
+              <button
+                type="button"
+                onClick={() => moveCurrentPage(1)}
+                disabled={!writable || pageIndex >= pageCount - 1}
+                data-smoke="preview-page-down"
+              >
+                下移本页
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmRemovePage(true)}
+                disabled={!writable}
+                data-smoke="preview-page-delete"
+              >
+                删除本页
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => setExportOpen(true)}
@@ -614,6 +662,19 @@ export function PreviewPanel() {
         confirmLabel="开始排版"
         onConfirm={applyAutoLayout}
         onCancel={() => setPendingReport(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmRemovePage}
+        title="删除这一页"
+        description={
+          <p>
+            {`第 ${pageIndex + 1} 页将从杂志里移除；页上的照片仍留在项目里，可以重新排版或换页放置。可以用 Ctrl+Z 撤销这次删除。`}
+          </p>
+        }
+        confirmLabel="删除"
+        onConfirm={removeCurrentPage}
+        onCancel={() => setConfirmRemovePage(false)}
       />
     </section>
   )

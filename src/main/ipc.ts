@@ -1,5 +1,6 @@
-import { app, dialog, ipcMain } from 'electron'
-import { PZFILE_ROOT_PROJECT } from '@shared/domain/constants'
+import { stat } from 'node:fs/promises'
+import { app, dialog, ipcMain, shell } from 'electron'
+import { PROJECT_DIRS, PZFILE_ROOT_PROJECT } from '@shared/domain/constants'
 import { PICKABLE_EXTENSIONS } from '@shared/domain/photo/imageFormat'
 import {
   eventContract,
@@ -15,6 +16,7 @@ import { cancelDerivedEnsure, runDerivedEnsure } from './image/derivedJobs'
 import { cancelExport, defaultExportTarget, openLastExport, revealLastExport, runExport } from './export/exportPdf'
 import { closeProject, createProject, isProjectOpen, lookupProjectRoot, openProject, requireWriteAccess, saveProject } from './fs/projectStore'
 import { clearProjectCache, measureProject } from './fs/projectCache'
+import { resolveInRoot } from './fs/projectPath'
 import { deleteProject } from './fs/projectDelete'
 import { grantPzfileRoot, revokePzfileRoot } from './fs/pzfile'
 import { getTemplate, listTemplates, patternLookupForTemplate } from './templates/registry'
@@ -214,6 +216,19 @@ export function registerIpcHandlers(): void {
   })
 
   handle('photo:import-cancel', ({ requestId }) => ({ cancelled: cancelPhotoImport(requestId) }))
+
+  // 只认已打开项目的照片目录：根从会话登记取，文件名再过一次根内解析（不接受任意路径）
+  handle('photo:reveal', async ({ root, fileName }) => {
+    const resolvedRoot = lookupProjectRoot(root)
+    if (resolvedRoot === null) return { revealed: false, reason: '项目尚未打开，请先打开项目' }
+    const target = resolveInRoot(resolvedRoot, `${PROJECT_DIRS.photos}/${fileName}`)
+    if (target === null) return { revealed: false, reason: '这个文件名不合法，无法定位' }
+    if ((await stat(target).catch(() => null)) === null) {
+      return { revealed: false, reason: '项目里找不到这张照片的拷贝，可能已被移动或删除' }
+    }
+    shell.showItemInFolder(target)
+    return { revealed: true }
+  })
 
   handle('preview:ensure', (input, context) =>
     runDerivedEnsure('preview', input, (progress) =>

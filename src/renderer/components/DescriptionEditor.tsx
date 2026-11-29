@@ -3,6 +3,7 @@ import { DESCRIPTION_MAX_CHARS, DESCRIPTION_WARN_CHARS } from '@shared/domain/co
 import { descriptionCapacityFor, typesetChars } from '@shared/domain/project/capacity'
 import { setDescriptionInDocument, sameRichText } from '@shared/domain/project/description'
 import { countCharacters, type RichText } from '@shared/domain/project/schema'
+import { shootingInfoText } from '@shared/domain/photo/shootingInfo'
 import { parseRichText, renderRichText } from '@shared/magazine/richTextDom'
 import { useTemplate } from '../hooks/useTemplate'
 import { applyDocumentCommand } from '../store/documentCommands'
@@ -83,6 +84,7 @@ export function DescriptionEditor() {
         key={target.photo.id}
         photoId={target.photo.id}
         description={target.photo.description}
+        shootingInfo={shootingInfoText(target.photo)}
         capacity={capacity}
         writable={session.readOnlyReason === null}
       />
@@ -93,13 +95,15 @@ export function DescriptionEditor() {
 interface FieldProps {
   photoId: string
   description: RichText
+  /** 可插入的"日期 · 相机"短句；两项都缺失时为 null，按钮禁用（FR-DESC-02） */
+  shootingInfo: string | null
   /** 本页文字块容量；null 表示照片还没进入版面 */
   capacity: number | null
   writable: boolean
 }
 
 /** 一张照片的编辑现场：换照片时整个重建（`key` 在主组件上），光标与脏状态不跨照片残留 */
-function Field({ photoId, description, capacity, writable }: FieldProps) {
+function Field({ photoId, description, shootingInfo, capacity, writable }: FieldProps) {
   const editableRef = useRef<HTMLDivElement>(null)
   const seededRef = useRef(false)
   const composingRef = useRef(false)
@@ -199,6 +203,18 @@ function Field({ photoId, description, capacity, writable }: FieldProps) {
     commit()
   }
 
+  /** 在光标处插入"2026年10月1日 · iPhone 15 Pro"，不覆盖已有内容（FR-DESC-02） */
+  const insertShootingInfo = (): void => {
+    if (shootingInfo === null) return
+    if (charsRef.current + shootingInfo.length > DESCRIPTION_MAX_CHARS) {
+      setNotice(`插入拍摄信息会让描述超过 ${DESCRIPTION_MAX_CHARS} 字上限，请先删减一些文字`)
+      return
+    }
+    editableRef.current?.focus()
+    document.execCommand('insertText', false, shootingInfo)
+    commit()
+  }
+
   const hint = countHint(chars)
   const capacityClass =
     capacity === null
@@ -228,6 +244,18 @@ function Field({ photoId, description, capacity, writable }: FieldProps) {
             ))}
           </div>
         ))}
+        <div className={styles.group} role="group" aria-label="插入">
+          <button
+            type="button"
+            disabled={!writable || shootingInfo === null}
+            title={shootingInfo ?? '这张照片没有可插入的拍摄信息'}
+            onMouseDown={keepSelection}
+            onClick={insertShootingInfo}
+            data-smoke="desc-insert-shooting"
+          >
+            插入拍摄信息
+          </button>
+        </div>
       </div>
       <div
         ref={editableRef}

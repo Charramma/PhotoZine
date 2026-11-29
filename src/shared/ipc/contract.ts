@@ -431,6 +431,11 @@ export const invokeContract = {
     input: photoImportInputSchema,
     output: photoImportResultSchema
   },
+  /** 在系统文件管理器中定位项目内的照片拷贝（FR-PHOTO-04）：只接受已打开项目的单个文件名 */
+  'photo:reveal': {
+    input: z.object({ root: z.string().min(1), fileName: z.string().min(1) }),
+    output: z.object({ revealed: z.boolean(), reason: z.string().optional() })
+  },
   'photo:import-cancel': {
     input: z.object({ requestId: z.uuid() }),
     output: z.object({ cancelled: z.boolean() })

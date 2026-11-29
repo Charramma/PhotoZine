@@ -41,3 +41,22 @@ export function setPageLocked(document: ProjectDocument, pageId: string, locked:
     pages: document.pages.map((candidate) => (candidate.id === pageId ? { ...candidate, locked } : candidate))
   }
 }
+
+/** 删除一页（FR-LAYOUT-05）：页上的照片仍留在项目里，只是不再出现在这本杂志里 */
+export function removePage(document: ProjectDocument, pageId: string): ProjectDocument | null {
+  if (!document.pages.some((page) => page.id === pageId)) return null
+  return { ...document, pages: document.pages.filter((page) => page.id !== pageId) }
+}
+
+/** 调整页序（FR-LAYOUT-05）：顺序真值仍是 `pages` 数组本身，不另存序号 */
+export function movePage(document: ProjectDocument, pageId: string, delta: -1 | 1): ProjectDocument | null {
+  const index = document.pages.findIndex((page) => page.id === pageId)
+  if (index < 0) return null
+  const target = index + delta
+  if (target < 0 || target >= document.pages.length) return null
+  const pages = [...document.pages]
+  const [moved] = pages.splice(index, 1)
+  if (moved === undefined) return null
+  pages.splice(target, 0, moved)
+  return { ...document, pages }
+}

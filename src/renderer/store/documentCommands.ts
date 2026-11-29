@@ -4,6 +4,7 @@ import { applyPageSettings, type PageSettingsPatch } from '@shared/domain/layout
 import { switchPagePattern, type SwitchPageResult } from '@shared/domain/layout/switchPage'
 import { setProjectInfo, toggleStarred, type ProjectInfoPatch } from '@shared/domain/project/info'
 import { removePhotosFromDocument } from '@shared/domain/project/removePhotos'
+import { movePage, removePage } from '@shared/domain/project/pages'
 import { setExportSettings, setShowPageNumbers } from '@shared/domain/project/settings'
 import type { ExportSettings, ProjectDocument } from '@shared/domain/project/schema'
 import type { Template } from '@shared/domain/template/schema'
@@ -171,6 +172,17 @@ export function runToggleStarred(photoId: string): boolean {
   const starred = session?.document.photos.find((photo) => photo.id === photoId)?.starred === true
   return applyDocumentCommand((document) => toggleStarred(document, photoId), {
     label: starred ? '取消重点标记' : '标记为重点'
+  })
+}
+
+/** 页面管理（FR-LAYOUT-05）：删除与调整页序都只动 `pages`，可 Ctrl+Z 撤销 */
+export function runRemovePage(pageId: string): boolean {
+  return applyDocumentCommand((document) => removePage(document, pageId), { label: '删除页面' })
+}
+
+export function runMovePage(pageId: string, delta: -1 | 1): boolean {
+  return applyDocumentCommand((document) => movePage(document, pageId, delta), {
+    label: delta < 0 ? '上移页面' : '下移页面'
   })
 }
 

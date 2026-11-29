@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { makeDocument, makePhotoList, PAGE_IDS } from './__fixtures__/document'
-import { setPageLocked, setSlotFocus } from './pages'
+import { movePage, removePage, setPageLocked, setSlotFocus } from './pages'
 import type { PageItem } from './schema'
 
 /** 页面编辑是预览面板唯一的写通路（FR-LAYOUT-03b/03c），用例只测契约与"没变就不写" */
@@ -71,5 +71,43 @@ describe('setPageLocked', () => {
 
     expect(setPageLocked(document, 'ffffffff-ffff-4fff-8fff-ffffffffffff', true)).toBeNull()
     expect(setPageLocked(document, PAGE_IDS[0], false)).toBeNull()
+  })
+})
+
+describe('removePage', () => {
+  it('只删目标页，其余页与照片保持原对象', () => {
+    const second = page({ id: PAGE_IDS[1] })
+    const document = docWith([page(), second])
+
+    const next = removePage(document, PAGE_IDS[0])
+
+    expect(next?.pages).toEqual([second])
+    expect(next?.photos).toBe(document.photos)
+    expect(document.pages).toHaveLength(2)
+  })
+
+  it('页不存在时返回 null，不产生新文档', () => {
+    expect(removePage(docWith([page()]), 'ffffffff-ffff-4fff-8fff-ffffffffffff')).toBeNull()
+  })
+})
+
+describe('movePage', () => {
+  it('与前后的页交换位置，顺序真值仍是 pages 数组', () => {
+    const second = page({ id: PAGE_IDS[1] })
+    const document = docWith([page(), second])
+
+    const down = movePage(document, PAGE_IDS[0], 1)
+    expect(down?.pages.map((item) => item.id)).toEqual([PAGE_IDS[1], PAGE_IDS[0]])
+
+    const backUp = movePage(down ?? document, PAGE_IDS[0], -1)
+    expect(backUp?.pages.map((item) => item.id)).toEqual([PAGE_IDS[0], PAGE_IDS[1]])
+  })
+
+  it('已经在边界、页不存在时返回 null', () => {
+    const document = docWith([page(), page({ id: PAGE_IDS[1] })])
+
+    expect(movePage(document, PAGE_IDS[0], -1)).toBeNull()
+    expect(movePage(document, PAGE_IDS[1], 1)).toBeNull()
+    expect(movePage(document, 'ffffffff-ffff-4fff-8fff-ffffffffffff', 1)).toBeNull()
   })
 })

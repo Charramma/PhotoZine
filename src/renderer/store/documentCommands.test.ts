@@ -9,6 +9,8 @@ import {
   runApplyPageSettings,
   runAutoLayout,
   runRedo,
+  runMovePage,
+  runRemovePage,
   runRemovePhotos,
   runSetExportSettings,
   runSetProjectInfo,
@@ -351,6 +353,48 @@ describe('runSwitchPagePattern', () => {  it('把正文页换成同尺寸的另�
 
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.reason).toContain('只读')
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+})
+
+describe('runRemovePage / runMovePage', () => {
+  it('删除页与调整页序都经唯一写入口落盘，且可撤销', () => {
+    open(makeDocument())
+    runAutoLayout(template)
+    requestSave.mockReset()
+    const before = session()?.document
+    const pages = session()?.document.pages ?? []
+    const first = pages[0]
+    const second = pages[1]
+    if (first === undefined || second === undefined) throw new Error('自动排版没有产出足够的页')
+
+    expect(runMovePage(first.id, 1)).toBe(true)
+    expect(session()?.document.pages[0]?.id).toBe(second.id)
+    expect(requestSave).toHaveBeenCalledTimes(1)
+
+    requestSave.mockReset()
+    expect(runRemovePage(first.id)).toBe(true)
+    expect(session()?.document.pages.some((page) => page.id === first.id)).toBe(false)
+    expect(requestSave).toHaveBeenCalledTimes(1)
+
+    expect(runUndo()).toBe(true)
+    expect(runUndo()).toBe(true)
+    expect(session()?.document).toBe(before)
+  })
+
+  it('页不存在或已在边界时不算改动，不写盘', () => {
+    open(makeDocument())
+
+    expect(runRemovePage('ffffffff-ffff-4fff-8fff-ffffffffffff')).toBe(false)
+    expect(runMovePage('ffffffff-ffff-4fff-8fff-ffffffffffff', 1)).toBe(false)
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+
+  it('只读会话拒绝页面管理', () => {
+    open(makeDocument(), '该项目已在别处打开')
+
+    expect(runRemovePage('ffffffff-ffff-4fff-8fff-ffffffffffff')).toBe(false)
+    expect(runMovePage('ffffffff-ffff-4fff-8fff-ffffffffffff', 1)).toBe(false)
     expect(requestSave).not.toHaveBeenCalled()
   })
 })
