@@ -549,3 +549,18 @@
   cursor: nwse-resize;
 }
 
+/* 描述框只调宽度：左右中边手柄，纵向居中 */
+.handleW {
+  left: 0;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  cursor: ew-resize;
+}
+
+.handleE {
+  right: 0;
+  top: 50%;
+  transform: translate(50%, -50%);
+  cursor: ew-resize;
+}
+

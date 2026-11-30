@@ -34,6 +34,7 @@ import {
   runPlacePhoto,
   runRemoveElement,
   runRemovePage,
+  runResizeDescription,
   runResizePhoto,
   runSetDescription,
   runSetDescriptionTypography
@@ -103,6 +104,8 @@ function Icon({ name }: { name: keyof typeof ICON_PATHS }) {
 }
 
 type PhotoCorner = 'nw' | 'ne' | 'sw' | 'se'
+/** 描述框只调宽度：左右两只边手柄，锚点是另一侧的边 */
+type TextResizeSide = 'left' | 'right'
 
 export function PreviewPanel() {
   const session = useProjectSession((state) => state.session)
@@ -384,6 +387,42 @@ export function PreviewPanel() {
     [document, page, pxPerMm, selectElement, writable]
   )
 
+  /**
+   * 描述框宽度（FR-LAYOUT-03）：拖左边改宽度同时改 x，拖右边只改宽度；高度由内容决定，
+   * 所以这里只像照片那样按水平位移求解，不参与纵向。
+   */
+  const startResizeText = useCallback(
+    (event: ReactPointerEvent<HTMLElement>, element: DescriptionElement, side: TextResizeSide) => {
+      event.stopPropagation()
+      event.preventDefault()
+      if (page === undefined) return
+      selectElement(page.id, element.id)
+      if (!writable) return
+
+      const startX = event.clientX
+      const origin = element.rect
+      const scale = pxPerMm()
+
+      const move = (moveEvent: PointerEvent): void => {
+        const dx = (moveEvent.clientX - startX) / scale
+        const width = side === 'left' ? origin.w - dx : origin.w + dx
+        const x = side === 'left' ? origin.x + origin.w - width : origin.x
+        runResizeDescription(page.id, element.id, { x, y: origin.y, w: width }, `resize-text:${page.id}:${element.id}`)
+      }
+      const finish = (): void => {
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', finish)
+        window.removeEventListener('pointercancel', finish)
+        gestureCleanupRef.current = null
+      }
+      gestureCleanupRef.current = finish
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', finish)
+      window.addEventListener('pointercancel', finish)
+    },
+    [page, pxPerMm, selectElement, writable]
+  )
+
   const enterEditing = useCallback(
     (element: PageElement) => {
       if (page === undefined || element.kind !== 'description') return
@@ -489,6 +528,9 @@ export function PreviewPanel() {
               onDoubleClick={() => enterEditing(element)}
               onResize={(event, corner) => {
                 if (element.kind === 'photo') startResize(event, element, corner)
+              }}
+              onResizeText={(event, side) => {
+                if (element.kind === 'description') startResizeText(event, element, side)
               }}
             />
           )
@@ -900,11 +942,12 @@ interface ElementBoxProps {
   onPointerDown(event: ReactPointerEvent<HTMLElement>): void
   onDoubleClick(): void
   onResize(event: ReactPointerEvent<HTMLElement>, corner: PhotoCorner): void
+  onResizeText(event: ReactPointerEvent<HTMLElement>, side: TextResizeSide): void
 }
 
-/** 版面元素的编辑器叠加层：照片给四角手柄，描述给可命中的文字镜像与双击入口 */
+/** 版面元素的编辑器叠加层：照片给四角手柄，描述给左右宽度手柄与双击入口 */
 function ElementBox(props: ElementBoxProps) {
-  const { document, element, selected, writable, onPointerDown, onDoubleClick, onResize } = props
+  const { document, element, selected, writable, onPointerDown, onDoubleClick, onResize, onResizeText } = props
   const className = `${styles.elementBox} ${selected ? styles.elementSelected : ''}`
 
   if (element.kind === 'photo') {
@@ -951,6 +994,19 @@ function ElementBox(props: ElementBoxProps) {
       data-smoke="preview-element"
       data-element-kind="description"
     >
+      {selected && writable && (
+        <>
+          {(['left', 'right'] as const).map((side) => (
+            <span
+              key={side}
+              className={`${styles.handle} ${side === 'left' ? styles.handleW : styles.handleE}`}
+              title="拖动调整描述宽度"
+              data-smoke={`preview-text-handle-${side}`}
+              onPointerDown={(event) => onResizeText(event, side)}
+            />
+          ))}
+        </>
+      )}
       {html === '' ? (
         <span className={styles.textPlaceholder} style={{ fontSize: `${ptToMm(element.fontSizePt)}mm` }}>
           双击写描述

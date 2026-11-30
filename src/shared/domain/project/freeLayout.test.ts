@@ -9,6 +9,7 @@ import {
   moveElement,
   placePhoto,
   removeElement,
+  resizeDescriptionElement,
   resizePhotoElement,
   setDescriptionTypography
 } from './freeLayout'
@@ -101,6 +102,48 @@ describe('moveElement 与 resizePhotoElement', () => {
     const next = resized.pages[0]!.elements.find((candidate): candidate is PhotoElement => candidate.id === element.id)!
     expect(next.rect.w).toBe(60)
     expect(next.rect.h).toBeCloseTo(60 / photo.aspect, 5)
+  })
+})
+
+describe('resizeDescriptionElement', () => {
+  it('只改描述框的左上角与宽度，不影响照片元素', () => {
+    const base = withPage()
+    const placed = placePhoto(base, base.pages[0]!.id, base.photos[0]!.id, { x: 80, y: 80 }, nextElementId)!
+    const description = placed.pages[0]!.elements.find((element) => element.kind === 'description')!
+    const photo = placed.pages[0]!.elements.find((element) => element.kind === 'photo')!
+    const resized = resizeDescriptionElement(placed, placed.pages[0]!.id, description.id, {
+      x: 12,
+      y: description.rect.y,
+      w: 70
+    })!
+    const updated = resized.pages[0]!.elements.find((element) => element.id === description.id)!
+    const untouched = resized.pages[0]!.elements.find((element) => element.id === photo.id)!
+    expect(updated.kind === 'description' && updated.rect).toEqual({ x: 12, y: description.rect.y, w: 70 })
+    expect(untouched).toEqual(photo)
+  })
+
+  it('宽度收敛在显示区内，没变化时返回 null', () => {
+    const base = withPage()
+    const placed = placePhoto(base, base.pages[0]!.id, base.photos[0]!.id, { x: 80, y: 80 }, nextElementId)!
+    const description = placed.pages[0]!.elements.find((element) => element.kind === 'description')!
+    const area = displayArea(placed.layout)
+    const widened = resizeDescriptionElement(placed, placed.pages[0]!.id, description.id, {
+      x: 0,
+      y: description.rect.y,
+      w: area.w + 50
+    })!
+    const rect = widened.pages[0]!.elements.find((element) => element.id === description.id)!.rect
+    expect(rect.w).toBe(area.w)
+    expect(rect.x).toBe(0)
+    expect(resizeDescriptionElement(placed, placed.pages[0]!.id, description.id, description.rect)).toBeNull()
+  })
+
+  it('照片元素或缺失元素不会被当成描述框调整', () => {
+    const base = withPage()
+    const placed = placePhoto(base, base.pages[0]!.id, base.photos[0]!.id, { x: 80, y: 80 }, nextElementId)!
+    const photo = placed.pages[0]!.elements.find((element) => element.kind === 'photo')!
+    expect(resizeDescriptionElement(placed, placed.pages[0]!.id, photo.id, { x: 0, y: 0, w: 30 })).toBeNull()
+    expect(resizeDescriptionElement(placed, placed.pages[0]!.id, 'missing', { x: 0, y: 0, w: 30 })).toBeNull()
   })
 })
 

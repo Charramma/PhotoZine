@@ -159,6 +159,21 @@ export function resizePhotoElement(
   return withPage(document, pageId, replaceElement(page, elementId, { ...element, rect: clamped }))
 }
 
+/** 调整描述文字框（FR-LAYOUT-03）：高度随内容自适应，只接受左上角与宽度 */
+export function resizeDescriptionElement(
+  document: ProjectDocument,
+  pageId: string,
+  elementId: string,
+  rect: { x: number; y: number; w: number }
+): ProjectDocument | null {
+  const page = document.pages.find((candidate) => candidate.id === pageId)
+  const element = page?.elements.find((candidate) => candidate.id === elementId)
+  if (page === undefined || element === undefined || element.kind !== 'description') return null
+  const clamped = clampTextRect({ x: rect.x, y: rect.y, w: rect.w }, areaOf(document)).rect
+  if (clamped.x === element.rect.x && clamped.y === element.rect.y && clamped.w === element.rect.w) return null
+  return withPage(document, pageId, replaceElement(page, elementId, { ...element, rect: clamped }))
+}
+
 /** 删除元素（FR-LAYOUT-05）：只把照片/描述从这一页拿掉，照片本身仍在素材区 */
 export function removeElement(document: ProjectDocument, pageId: string, elementId: string): ProjectDocument | null {
   const page = document.pages.find((candidate) => candidate.id === pageId)

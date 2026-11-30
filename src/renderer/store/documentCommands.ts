@@ -5,6 +5,7 @@ import {
   moveElement,
   placePhoto,
   removeElement,
+  resizeDescriptionElement,
   resizePhotoElement,
   setDescriptionTypography,
   type LayoutPatch,
@@ -130,6 +131,19 @@ export function runResizePhoto(
 ): boolean {
   return applyDocumentCommand((document) => resizePhotoElement(document, pageId, elementId, rect), {
     label: '缩放照片',
+    mergeKey
+  })
+}
+
+/** 调整描述文字框宽度：高由内容派生，只给左上角与宽度；连续拖动合并成一步撤销 */
+export function runResizeDescription(
+  pageId: string,
+  elementId: string,
+  rect: { x: number; y: number; w: number },
+  mergeKey?: string
+): boolean {
+  return applyDocumentCommand((document) => resizeDescriptionElement(document, pageId, elementId, rect), {
+    label: '调整描述宽度',
     mergeKey
   })
 }
