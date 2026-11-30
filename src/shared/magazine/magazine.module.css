@@ -52,12 +52,16 @@
   hyphens: none;
 }
 
-/* 段间视觉间距由样式承担：按字号成比例，模板改字号它跟着改，不在源码里落死数值 */
-.text p {
+/*
+ * 段间视觉间距由样式承担：按字号成比例，模板改字号它跟着改，不在源码里落死数值。
+ * 用全局标记 `.pz-text` 而不是 `.text`：编辑器的度量镜像（`PreviewPanel` 的 `.textMirror`）
+ * 也要吃同一套段距，否则镜像带着浏览器默认的 p 外边距，选中框会比真实文字高出一截。
+ */
+:global(.pz-text) p {
   margin: 0;
 }
 
-.text p + p {
+:global(.pz-text) p + p {
   margin-top: 0.9em;
 }
 

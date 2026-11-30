@@ -769,6 +769,27 @@ async function runFreeLayoutChecks(editorSession) {
 
     // 点空白处收起编辑，再把照片拖到左上方
     await editorSession.evaluate(`document.querySelector('[data-smoke="preview-canvas"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 4, clientY: 4 }))`)
+    // 选中框的高度来自镜像文字：镜像必须和版面文字吃同一套段距，否则框会比文字高出一截
+    const mirrorState = await editorSession.evaluate(`(() => {
+      const box = document.querySelector('[data-smoke="preview-element"][data-element-kind="description"]')
+      const paragraph = box?.querySelector('p')
+      if (box === null || paragraph === null || paragraph === undefined) return null
+      const style = getComputedStyle(paragraph)
+      return {
+        marginTop: style.marginTop,
+        marginBottom: style.marginBottom,
+        lineHeight: parseFloat(style.lineHeight),
+        boxHeight: box.getBoundingClientRect().height
+      }
+    })()`)
+    record(
+      '描述选中框与文字同高（镜像段落不带浏览器默认外边距）',
+      mirrorState !== null &&
+        mirrorState.marginTop === '0px' &&
+        mirrorState.marginBottom === '0px' &&
+        mirrorState.boxHeight <= mirrorState.lineHeight * 1.6,
+      JSON.stringify(mirrorState)
+    )
     const photoRectBefore = afterText.pages.at(-1).elements.find((element) => element.kind === 'photo').rect
     await editorSession.evaluate(`(async () => {
       const box = document.querySelector('[data-smoke="preview-element"][data-element-kind="photo"]')

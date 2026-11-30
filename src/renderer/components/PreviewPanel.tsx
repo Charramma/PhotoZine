@@ -1013,7 +1013,7 @@ function ElementBox(props: ElementBoxProps) {
         </span>
       ) : (
         <div
-          className={styles.textMirror}
+          className={`${styles.textMirror} pz-text`}
           style={{
             fontFamily: `"${element.fontFamily}"`,
             fontSize: `${ptToMm(element.fontSizePt)}mm`,
