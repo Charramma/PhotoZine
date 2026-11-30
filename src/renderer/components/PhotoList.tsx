@@ -244,7 +244,10 @@ export function PhotoList() {
 
   return (
     <div className={styles.shell}>
-      <div className={styles.toolbar} data-smoke="photo-sort-bar">
+      <div className={styles.header} data-smoke="photo-sort-bar">
+        <span className={styles.title}>照片</span>
+        <span className={styles.count} data-smoke="photo-list-count">{photos.length}</span>
+        <span className={styles.spacer} />
         <SortMenu
           spec={spec}
           onChange={setSpec}
@@ -469,12 +472,14 @@ function RowBody({
         <span className={styles.name} title={photo.fileName}>
           {photo.fileName}
         </span>
-        <span className={summary === '' ? styles.empty : styles.summary}>{summary === '' ? '（无描述）' : summary}</span>
-      </span>
-      <span className={styles.badges}>
-        {photo.starred === true && <em className={styles.badge}>重点</em>}
-        {missing && <em className={styles.badgeWarn}>缺失</em>}
-        {pageCount > 0 && <em className={styles.badgePage}>{`${pageCount} 页`}</em>}
+        {summary !== '' && <span className={styles.summary}>{summary}</span>}
+        {(photo.starred === true || missing || pageCount > 0) && (
+          <span className={styles.badges}>
+            {photo.starred === true && <em className={styles.badge}>重点</em>}
+            {missing && <em className={styles.badgeWarn}>缺失</em>}
+            {pageCount > 0 && <em className={styles.badgePage}>{`${pageCount} 页`}</em>}
+          </span>
+        )}
       </span>
     </>
   )

@@ -14,12 +14,15 @@
   min-width: 0;
 }
 
-/* 左栏：项目状态 + 照片列表 + 导入入口（需求文档 §6.1 信息架构的第一步） */
+/* 左栏：照片列表与导入入口合成一张面板，标题栏、列表、底部导入区共用同一张卡 */
 .rail {
   display: flex;
   flex-direction: column;
-  gap: 14px;
   min-height: 0;
+  border: 1px solid var(--pz-ui-border);
+  border-radius: var(--pz-ui-radius-lg);
+  background: var(--pz-ui-surface);
+  box-shadow: var(--pz-ui-shadow-sm);
 }
 
 /* 中栏：页面预览是视觉重心，占满剩余宽度与整个高度 */

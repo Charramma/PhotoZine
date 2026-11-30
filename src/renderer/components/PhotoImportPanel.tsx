@@ -153,7 +153,7 @@ export function PhotoImportPanel() {
             </button>
           </>
         ) : (
-          <span className={styles.muted}>也可以把照片拖到窗口任意位置</span>
+          <span className={styles.muted}>也可拖到窗口任意处</span>
         )}
       </div>
 

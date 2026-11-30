@@ -266,8 +266,8 @@ export const NAME_SORT_LOCALE = 'zh-Hans-CN'
  * 唯一持有并直接写进行内样式，CSS 里不再重复一遍，避免两处真值漂移。
  */
 export const PHOTO_LIST = {
-  rowHeightPx: 68,
-  thumbEdgePx: 52,
+  rowHeightPx: 76,
+  thumbEdgePx: 56,
   overscan: 6,
   summaryMaxChars: 60
 } as const

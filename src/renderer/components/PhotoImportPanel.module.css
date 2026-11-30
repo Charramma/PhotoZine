@@ -1,8 +1,11 @@
+/* 导入区是素材面板的底栏：与列表之间用一条分隔线断开，不另起一张卡 */
 .drop {
   display: grid;
   gap: 10px;
   min-height: 96px;
   align-content: start;
+  padding: 12px 14px 13px;
+  border-top: 1px solid var(--pz-ui-border);
 }
 
 .toolbar {
@@ -25,6 +28,7 @@
 
 .hint {
   margin: 0;
+  padding: 14px;
   color: var(--pz-ui-muted);
   font-size: 13px;
 }
