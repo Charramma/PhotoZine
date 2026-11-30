@@ -91,6 +91,26 @@
   color: var(--pz-ui-muted);
 }
 
+.placements {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.placement {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.placementState {
+  color: var(--pz-ui-muted);
+}
+
 .notice {
   margin: 0;
   font-size: 12px;

@@ -997,6 +997,42 @@ async function runFreeLayoutChecks(editorSession) {
       ),
       '照片详情里的描述已落盘'
     )
+
+    // 删掉页面上的描述元素后，从信息区把描述补回（描述内容仍归照片）
+    await editorSession.evaluate(`(() => {
+      const box = document.querySelector('[data-smoke="preview-stage"] [data-smoke="preview-element"][data-element-kind="description"]')
+      const rect = box.getBoundingClientRect()
+      const options = { bubbles: true, cancelable: true, button: 0, buttons: 1, pointerId: 1, isPrimary: true, pointerType: 'mouse', clientX: rect.left + 6, clientY: rect.top + rect.height / 2 }
+      box.dispatchEvent(new PointerEvent('pointerdown', options))
+      window.dispatchEvent(new PointerEvent('pointerup', options))
+    })()`)
+    await sleep(200)
+    await editorSession.evaluate(`document.querySelector('[data-smoke="preview-remove-element"]').click()`)
+    await waitForSaved(editorSession)
+    const afterRemove = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    record(
+      '删除描述元素后页面上不再有描述框',
+      afterRemove.pages.at(-1).elements.every((element) => element.kind !== 'description')
+    )
+
+    await editorSession.evaluate(`document.querySelector('[data-smoke="photo-pick"]').click()`)
+    const addEntry = await waitFor(
+      '信息区出现补回描述入口',
+      async () =>
+        (await editorSession.evaluate(`document.querySelector('[data-smoke="photo-add-description"]') !== null`)) ? true : null,
+      5000
+    ).catch(() => false)
+    record('删除描述后信息区提供补回入口', addEntry === true)
+    await editorSession.evaluate(`document.querySelector('[data-smoke="photo-add-description"]').click()`)
+    await waitForSaved(editorSession)
+    const afterRestore = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    const restoredElement = afterRestore.pages.at(-1).elements.find((element) => element.kind === 'description')
+    const restoredPhoto = afterRestore.photos.find((photo) => photo.id === restoredElement?.photoId)
+    record(
+      '补回描述后元素回到页面并沿用照片描述',
+      restoredElement?.photoId === firstPhoto.id && JSON.stringify(restoredPhoto?.description ?? {}).includes('冒烟就地描述')
+    )
+
     await editorSession.evaluate(`document.querySelector('[data-smoke="preview-canvas"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 4, clientY: 4 }))`)
     const projectSide = await waitFor(
       '信息区回到项目信息',

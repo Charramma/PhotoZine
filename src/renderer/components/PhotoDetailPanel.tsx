@@ -4,7 +4,7 @@ import { shootingInfoText } from '@shared/domain/photo/shootingInfo'
 import { userReason } from '@shared/domain/userError'
 import type { PhotoItem } from '@shared/domain/project/schema'
 import { revealPhoto } from '../api/photo'
-import { runRenamePhoto } from '../store/documentCommands'
+import { runAddDescriptionElement, runRenamePhoto } from '../store/documentCommands'
 import { useProjectSession } from '../store/projectSession'
 import { DescriptionEditor } from './DescriptionEditor'
 import styles from './PhotoDetailPanel.module.css'
@@ -80,6 +80,15 @@ export function PhotoDetailPanel({ photo }: { photo: PhotoItem }) {
     setRenameError(outcome.reason)
     setNameDraft(stemOf(photo.fileName))
   }, [nameDraft, photo.fileName, photo.id])
+
+  const placements = (session?.document.pages ?? [])
+    .map((page, index) => ({
+      page,
+      index,
+      placed: page.elements.some((element) => element.kind === 'photo' && element.photoId === photo.id),
+      described: page.elements.some((element) => element.kind === 'description' && element.photoId === photo.id)
+    }))
+    .filter((entry) => entry.placed)
 
   return (
     <div data-smoke="photo-detail">
@@ -160,6 +169,32 @@ export function PhotoDetailPanel({ photo }: { photo: PhotoItem }) {
           writable={writable}
         />
       </section>
+
+      {placements.length > 0 && (
+        <section className={styles.description}>
+          <h3 className={styles.sectionTitle}>页面</h3>
+          <ul className={styles.placements}>
+            {placements.map((entry) => (
+              <li key={entry.page.id} className={styles.placement}>
+                <span>第 {entry.index + 1} 页</span>
+                {entry.described ? (
+                  <span className={styles.placementState}>已显示描述</span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!writable}
+                    onClick={() => runAddDescriptionElement(entry.page.id, photo.id)}
+                    aria-label={`在第 ${entry.index + 1} 页补回描述`}
+                    data-smoke="photo-add-description"
+                  >
+                    补回描述
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <button type="button" onClick={() => void reveal()} data-smoke="photo-reveal">
         在文件管理器中显示
