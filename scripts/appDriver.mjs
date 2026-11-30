@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
+import net from 'node:net'
 import path from 'node:path'
 
 /**
@@ -14,15 +15,31 @@ import path from 'node:path'
 const require = createRequire(import.meta.url)
 export const ELECTRON_BIN = require('electron')
 export const SHARP = require('sharp')
-const PORT = 9333
-const DEBUG_BASE = `http://127.0.0.1:${PORT}`
 const PACKAGED_EXE =
   process.env.PZ_PACKAGED_EXE ?? path.join(process.cwd(), 'release', 'win-unpacked', 'PhotoZine.exe')
 
+/** 每次启动现取空闲端口：开发机同时跑冒烟与视觉稿时不会互相抢 9333 */
+let debugBase = null
+
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-export function launchApp(cwd = process.cwd()) {
-  const debugArgs = [`--remote-debugging-port=${PORT}`, '--remote-allow-origins=*']
+function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.unref()
+    server.on('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      const port = typeof address === 'object' && address !== null ? address.port : 0
+      server.close(() => (port > 0 ? resolve(port) : reject(new Error('无法分配调试端口'))))
+    })
+  })
+}
+
+export async function launchApp(cwd = process.cwd()) {
+  const port = await findFreePort()
+  debugBase = `http://127.0.0.1:${port}`
+  const debugArgs = [`--remote-debugging-port=${port}`, '--remote-allow-origins=*']
   if (process.argv.includes('--packaged')) {
     return spawn(PACKAGED_EXE, debugArgs, { stdio: 'inherit' })
   }
@@ -40,7 +57,7 @@ export function stopApp(app) {
 
 export async function pageTargets() {
   try {
-    const response = await fetch(`${DEBUG_BASE}/json/list`)
+    const response = await fetch(`${debugBase}/json/list`)
     const list = await response.json()
     return list.filter((item) => item.type === 'page')
   } catch {

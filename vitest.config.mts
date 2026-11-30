@@ -8,6 +8,8 @@ export default defineConfig({
   },
   test: {
     include: ['src/**/*.test.ts'],
-    environment: 'node'
+    environment: 'node',
+    // 项目锁用例内部有 15s 的等待：默认 5s 会在慢机器上误报超时
+    testTimeout: 20000
   }
 })

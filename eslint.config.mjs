@@ -61,6 +61,13 @@ export default tseslint.config(
   },
 
   {
+    // 冒烟与视觉稿是 Node 脚本：给它们 Node 全局，避免 `process`/`console` 被当成未定义
+    files: ['scripts/**/*.mjs'],
+    extends: [js.configs.recommended],
+    languageOptions: { globals: { ...globals.node } }
+  },
+
+  {
     files: webSideFiles,
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     languageOptions: { globals: { ...globals.browser } },

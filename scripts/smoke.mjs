@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PDFArray, PDFDocument, PDFName, PDFStream } from 'pdf-lib'
+import { createCanvas } from '@napi-rs/canvas'
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { emptyProject } from './emptyProject.mjs'
 import { SAMPLE_SHAPES, fixturePages, sampleDescription } from './layoutFixture.mjs'
 import {
@@ -280,7 +282,7 @@ async function domOrder(editorSession) {
 /** 等列表把顺序画出来并且落盘完成：顺序验收必须同时满足"界面看得见"和"磁盘存得住" */
 async function waitForOrder(editorSession, expected) {
   const deadline = Date.now() + 12000
-  let seen = []
+  let seen
   for (;;) {
     seen = await domOrder(editorSession)
     if (seen.join('\n') === expected.join('\n')) return true
@@ -410,7 +412,7 @@ async function runOrderChecks(editorSession) {
       document: { ...opened.project.document, photos }
     })
     await callInEditor(editorSession, 'project:close', { root: projectRoot })
-    const reloaded = await callInEditor(editorSession, 'project:open', { root: projectRoot })
+    await callInEditor(editorSession, 'project:open', { root: projectRoot })
     const importedNames = photos.map((photo) => photo.fileName)
 
     const listReady = await waitFor(
@@ -1291,6 +1293,46 @@ function pdfPageContentSizes(pdf) {
   })
 }
 
+/** 版面静止：字体就绪 + 全部图片解码完 + 两帧 rAF，替代固定 sleep */
+async function waitForStableRender(session) {
+  await waitFor(
+    '版面字体与图片就绪',
+    async () =>
+      await session.evaluate(`(async () => {
+        await document.fonts.ready
+        const images = [...document.images]
+        if (images.some((img) => !img.complete)) return false
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        return true
+      })()`),
+    15000
+  )
+}
+
+/**
+ * 把真实 PDF 的某一页光栅化成与预览等宽的位图：对比对象是导出产物本身，
+ * 不再拿"另一个窗口的 DOM 截图"冒充 PDF（AGENTS.md §7.4）。
+ */
+async function renderPdfPage(pdfBytes, pageNumber, widthPx) {
+  const task = getDocument({ data: new Uint8Array(pdfBytes), isEvalSupported: false })
+  const pdf = await task.promise
+  try {
+    const page = await pdf.getPage(pageNumber)
+    const base = page.getViewport({ scale: 1 })
+    const viewport = page.getViewport({ scale: widthPx / base.width })
+    const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height))
+    const context = canvas.getContext('2d')
+    await page.render({ canvasContext: context, viewport }).promise
+    const image = context.getImageData(0, 0, canvas.width, canvas.height)
+    return {
+      data: Buffer.from(image.data),
+      info: { width: canvas.width, height: canvas.height, channels: 4 }
+    }
+  } finally {
+    await task.destroy()
+  }
+}
+
 /** 按页面坐标裁一块截图；先 `Page.enable`，调用方负责把页面放进视口 */
 async function captureClip(session, rect) {
   const shot = await session.send('Page.captureScreenshot', {
@@ -1345,7 +1387,6 @@ async function runExportChecks(editorSession) {
   const projectRoot = path.join(workspace, '导出项目')
   const cameraCard = path.join(workspace, '相机卡')
   const exportDir = path.join(projectRoot, 'export')
-  let printSession = null
   try {
     await mkdir(projectRoot, { recursive: true })
     await mkdir(cameraCard, { recursive: true })
@@ -1511,25 +1552,8 @@ async function runExportChecks(editorSession) {
       8000
     )
 
-    // 像素对比：两边都取预览档、都渲染同一份 `shared/magazine` 版面，只差窗口。
-    // 打印入口已无界面入口，按导出同一条 IPC 注入文档快照打开。
-    await editorSession.evaluate(`(() => {
-      const input = document.querySelector('[data-smoke="preview-jump"]')
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-      setter.call(input, '1')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      document.querySelector('[data-smoke="preview-jump-go"]').click()
-    })()`)
-    await waitFor(
-      '预览回到第 1 页',
-      async () =>
-        ((await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`)).includes(
-          `第 1 / ${pageCount} 页`
-        )
-          ? true
-          : null),
-      8000
-    )
+    // 像素对比对象是**导出的真实 PDF**：PDF 用 pdfjs 光栅化，与编辑器预览逐像素比对。
+    // 两边同取预览档、渲染同一份 `shared/magazine` 版面，差异只可能来自渲染路径。
     await editorSession.evaluate(`document.querySelector('[data-smoke="preview-actual-size"]').click()`)
     await waitFor(
       '预览切换到 100%',
@@ -1546,83 +1570,62 @@ async function runExportChecks(editorSession) {
       deviceScaleFactor: 1,
       mobile: false
     })
-    await sleep(500)
-    const editorRect = await editorSession.evaluate(`(() => {
-      const stage = document.querySelector('[data-smoke="preview-stage"]')
-      stage.scrollTop = 0
-      stage.scrollLeft = 0
-      const page = stage.querySelector('.pz-page')
-      const box = page.getBoundingClientRect()
-      return { x: box.left, y: box.top, width: box.width, height: box.height }
-    })()`)
-    const editorShot = await SHARP(await captureClip(editorSession, editorRect)).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
 
-    const latest = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
-    await callInEditor(editorSession, 'print-window:open', { document: latest, tier: 'preview' })
-    const target = await waitFor('打印窗口出现', async () => await printTarget(), 20000)
-    printSession = await connect(target.webSocketDebuggerUrl)
-    await waitFor(
-      '打印窗口渲染全部页面且图片就绪',
-      async () => {
-        const value = await printSession.evaluate(`(() => {
-          const pages = document.querySelectorAll('.pz-page')
-          const images = [...document.images]
-          return {
-            pages: pages.length,
-            loaded: images.length > 0 && images.every((img) => img.complete && img.naturalWidth > 0)
-          }
-        })()`)
-        return value.pages === pageCount && value.loaded ? value : null
-      },
-      30000
-    )
-    await printSession.send('Page.enable')
-    await printSession.send('Emulation.setDeviceMetricsOverride', {
-      width: 900,
-      height: 1250,
-      deviceScaleFactor: 1,
-      mobile: false
-    })
-    await sleep(500)
-    const printRect = await printSession.evaluate(`(() => {
-      const box = document.querySelector('.pz-page').getBoundingClientRect()
-      return { x: box.left, y: box.top, width: box.width, height: box.height }
-    })()`)
-    const printShot = await SHARP(await captureClip(printSession, printRect)).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+    const comparePage = async (pageNumber) => {
+      // 清掉选中框：叠加层属于编辑器，不该出现在"版面本身"的比对里
+      await editorSession.evaluate(
+        `document.querySelector('[data-smoke="preview-canvas"]')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`
+      )
+      await editorSession.evaluate(`(() => {
+        const input = document.querySelector('[data-smoke="preview-jump"]')
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+        setter.call(input, String(${pageNumber}))
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        document.querySelector('[data-smoke="preview-jump-go"]').click()
+      })()`)
+      await waitFor(
+        `预览切到第 ${pageNumber} 页`,
+        async () =>
+          ((await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`)).includes(
+            `第 ${pageNumber} / ${pageCount} 页`
+          )
+            ? true
+            : null),
+        8000
+      )
+      await waitForStableRender(editorSession)
+      const rect = await editorSession.evaluate(`(() => {
+        const stage = document.querySelector('[data-smoke="preview-stage"]')
+        stage.scrollTop = 0
+        stage.scrollLeft = 0
+        const page = stage.querySelector('.pz-page')
+        const box = page.getBoundingClientRect()
+        return { x: box.left, y: box.top, width: box.width, height: box.height }
+      })()`)
+      const previewShot = await SHARP(await captureClip(editorSession, rect))
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true })
+      const pdfShot = await renderPdfPage(pdfBytes, pageNumber, previewShot.info.width)
+      const ratios = []
+      for (const shiftX of [0, 1]) {
+        for (const shiftY of [0, 1]) ratios.push(pixelDiffRatio(previewShot, pdfShot, shiftX, shiftY))
+      }
+      return { previewShot, pdfShot, bestRatio: Math.min(...ratios) }
+    }
 
-    const ratios = []
-    for (const shiftX of [0, 1]) {
-      for (const shiftY of [0, 1]) {
-        ratios.push(pixelDiffRatio(editorShot, printShot, shiftX, shiftY))
-      }
-    }
-    const bestRatio = Math.min(...ratios)
-    const stats = (image) => {
-      const channels = image.info.channels
-      const pixels = image.info.width * image.info.height
-      let white = 0
-      let sum = 0
-      for (let index = 0; index < pixels; index += 1) {
-        const offset = index * channels
-        if (image.data[offset] > 245 && image.data[offset + 1] > 245 && image.data[offset + 2] > 245) white += 1
-        sum += image.data[offset] + image.data[offset + 1] + image.data[offset + 2]
-      }
-      return { white: white / pixels, mean: sum / (pixels * 3) }
-    }
-    const editorStats = stats(editorShot)
-    const printStats = stats(printShot)
+    const firstCompare = await comparePage(1)
+    const lastCompare = await comparePage(pageCount)
+    const closeEnough = (entry) =>
+      Math.abs(entry.previewShot.info.width - entry.pdfShot.info.width) <= 2 &&
+      Math.abs(entry.previewShot.info.height - entry.pdfShot.info.height) <= 2 &&
+      entry.bestRatio < 0.01
     record(
-      '预览与打印渲染同一份版面，像素差异小于 1%（允许 1px 取整错位）',
-      Math.abs(editorShot.info.width - printShot.info.width) <= 1 &&
-        Math.abs(editorShot.info.height - printShot.info.height) <= 1 &&
-        bestRatio < 0.01,
-      `${editorShot.info.width}×${editorShot.info.height} vs ${printShot.info.width}×${printShot.info.height}，差异 ${(bestRatio * 100).toFixed(3)}%；白底 ${(editorStats.white * 100).toFixed(1)}%/${(printStats.white * 100).toFixed(1)}%，均值 ${editorStats.mean.toFixed(1)}/${printStats.mean.toFixed(1)}`
+      '预览与导出 PDF 的首/末页像素一致（差异 < 1%，允许 1px 取整错位）',
+      closeEnough(firstCompare) && closeEnough(lastCompare),
+      `首页 ${firstCompare.previewShot.info.width}×${firstCompare.previewShot.info.height} vs ${firstCompare.pdfShot.info.width}×${firstCompare.pdfShot.info.height}，差异 ${(firstCompare.bestRatio * 100).toFixed(3)}%；末页差异 ${(lastCompare.bestRatio * 100).toFixed(3)}%`
     )
     await editorSession.send('Emulation.clearDeviceMetricsOverride')
-    printSession.close()
-    printSession = null
-    await callInEditor(editorSession, 'print-window:close')
-    await waitFor('打印窗口关闭', async () => ((await printTarget()) === undefined ? true : null), 10000)
 
     // 取消：把页数扩到多批，删掉打印档强制重新派生，确保能落在"进行中"取消
     await callInEditor(editorSession, 'project:close', { root: projectRoot })
@@ -1693,7 +1696,6 @@ async function runExportChecks(editorSession) {
     await editorSession.evaluate(`document.querySelector('[data-smoke="export-close"]').click()`)
     await callInEditor(editorSession, 'project:close', { root: projectRoot })
   } finally {
-    printSession?.close()
     await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined)
   }
 }
@@ -1921,7 +1923,7 @@ async function runMaintenanceChecks(editorSession) {
   }
 }
 
-const app = launchApp()
+const app = await launchApp()
 let editorSession = null
 let interruption = null
 

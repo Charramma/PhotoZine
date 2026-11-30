@@ -83,7 +83,7 @@ async function buildProject() {
 async function main() {
   await mkdir(OUT_DIR, { recursive: true })
   const { root, document } = await buildProject()
-  const app = launchApp()
+  const app = await launchApp()
   let editor = null
   let print = null
   try {
