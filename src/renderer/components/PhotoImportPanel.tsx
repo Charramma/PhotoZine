@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useRef, useState } from 'react'
+﻿import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { PZFILE_ROOT_PROJECT, PROJECT_DIRS } from '@shared/domain/constants'
 import { derivedPath } from '@shared/domain/project/derivedFiles'
 import { userReason } from '@shared/domain/userError'
@@ -21,7 +21,15 @@ import styles from './PhotoImportPanel.module.css'
 
 type Stage =
   | { kind: 'idle' }
-  | { kind: 'running'; done: number; total: number; currentFile: string; phase: PhotoImportProgress['phase'] }
+  | {
+      kind: 'running'
+      /** 发起这次导入的项目根：完成时会话换了项目就不能把结果并入新文档 */
+      root: string
+      done: number
+      total: number
+      currentFile: string
+      phase: PhotoImportProgress['phase']
+    }
   | { kind: 'ask'; hits: DuplicateHit[]; files: string[] }
   | { kind: 'stopped' }
   | { kind: 'refused'; reason: string }
@@ -43,7 +51,7 @@ function duplicateLabel(hit: DuplicateHit, hashes: readonly string[]): string {
  *
  * 导入成功的照片立刻并入文档并保存：原图已经落在 `photos/`，文档不引用它就成孤儿文件（总体设计稿 §7）。
  */
-export function PhotoImportPanel() {
+function PhotoImportPanelImpl() {
   const session = useProjectSession((state) => state.session)
   const [stage, setStage] = useState<Stage>({ kind: 'idle' })
   const [job, setJob] = useState<ImportJob | null>(null)
@@ -81,18 +89,33 @@ export function PhotoImportPanel() {
     async (files: string[], duplicatePolicy: DuplicatePolicy): Promise<void> => {
       const current = useProjectSession.getState().session
       if (current === null || files.length === 0) return
+      // 同一时刻只允许一条导入：进度与取消都只有一份，运行中再起任务会互相踩状态
+      if (stage.kind === 'running') return
+      if (current.readOnlyReason !== null) {
+        setStage({ kind: 'refused', reason: current.readOnlyReason })
+        return
+      }
+      const startedRoot = current.root
       const hashes = current.document.photos.map((photo) => photo.hash)
       cancelled.current = false
-      setStage({ kind: 'running', done: 0, total: files.length, currentFile: files[0] ?? '', phase: 'hash' })
+      setStage({
+        kind: 'running',
+        root: startedRoot,
+        done: 0,
+        total: files.length,
+        currentFile: files[0] ?? '',
+        phase: 'hash'
+      })
 
       const started = importPhotos({
-        root: current.root,
+        root: startedRoot,
         files,
         duplicatePolicy,
         existingHashes: hashes,
         onProgress: (progress) =>
           setStage({
             kind: 'running',
+            root: startedRoot,
             done: progress.done,
             total: progress.total,
             currentFile: progress.currentFile,
@@ -101,14 +124,21 @@ export function PhotoImportPanel() {
       })
       setJob(started)
       try {
-        apply(await started.result, files)
+        const outcome = await started.result
+        const latest = useProjectSession.getState().session
+        // 会话已切换：照片属于旧项目，绝不能并入新项目的文档
+        if (latest === null || latest.root !== startedRoot) {
+          setStage({ kind: 'refused', reason: '导入期间切换了项目，这批照片没有并入当前项目' })
+          return
+        }
+        apply(outcome, files)
       } catch (error) {
         setStage(cancelled.current ? { kind: 'stopped' } : { kind: 'refused', reason: userReason(error) })
       } finally {
         setJob(null)
       }
     },
-    [apply]
+    [apply, stage.kind]
   )
 
   const onDropped = useCallback((paths: string[]): void => void start(paths, 'ask'), [start])
@@ -127,6 +157,13 @@ export function PhotoImportPanel() {
   const reset = useCallback((): void => setStage({ kind: 'idle' }), [])
 
   useEffect(() => onMenuCommand('import-photos', () => void pick()), [pick])
+
+  // 换项目后上一批导入的阶段说明（重复清单、完成摘要）不再成立
+  const sessionRoot = session?.root
+  useEffect(() => {
+    setStage({ kind: 'idle' })
+    setJob(null)
+  }, [sessionRoot])
 
   // 导入进行中不再接新的拖放：同一时刻只允许一条导入任务（进度与取消都只有一份）
   const dragging = useFileDrop(onDropped, session !== null && stage.kind !== 'running')
@@ -234,3 +271,6 @@ export function PhotoImportPanel() {
     </div>
   )
 }
+
+/** 无 props、状态全部来自 store：memo 挡掉父组件因文档变化引起的重渲染 */
+export const PhotoImportPanel = memo(PhotoImportPanelImpl)

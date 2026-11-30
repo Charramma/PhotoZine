@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { PHOTO_NAME_MAX_LENGTH } from '@shared/domain/constants'
 import { shootingInfoText } from '@shared/domain/photo/shootingInfo'
 import { userReason } from '@shared/domain/userError'
@@ -50,6 +50,11 @@ export function PhotoDetailPanel({ photo }: { photo: PhotoItem }) {
   const [notice, setNotice] = useState<string | null>(null)
   const [nameDraft, setNameDraft] = useState('')
   const [renameError, setRenameError] = useState<string | null>(null)
+  /**
+   * Esc 放弃编辑时置位：紧接着的 blur 不能再提交草稿。
+   * 只改 state 不够 —— onBlur 闭包读到的仍是本次按键之前的那份草稿。
+   */
+  const skipCommitRef = useRef(false)
 
   // 选中的照片或它的名字变了（提交、撤销、换图）就把草稿对齐到文档真值
   useEffect(() => {
@@ -72,6 +77,10 @@ export function PhotoDetailPanel({ photo }: { photo: PhotoItem }) {
   }, [photo.fileName, session?.root])
 
   const commitName = useCallback((): void => {
+    if (skipCommitRef.current) {
+      skipCommitRef.current = false
+      return
+    }
     const outcome = runRenamePhoto(photo.id, nameDraft)
     if (outcome.kind !== 'refused') {
       setRenameError(null)
@@ -112,6 +121,7 @@ export function PhotoDetailPanel({ photo }: { photo: PhotoItem }) {
               onKeyDown={(event) => {
                 if (event.key === 'Enter') event.currentTarget.blur()
                 if (event.key === 'Escape') {
+                  skipCommitRef.current = true
                   setNameDraft(stemOf(photo.fileName))
                   setRenameError(null)
                   event.currentTarget.blur()

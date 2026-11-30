@@ -13,7 +13,8 @@ import {
   DERIVED_TIERS,
   EDITOR_PREVIEW,
   EDITOR_SNAP,
-  LAYOUT_FONT_FAMILIES
+  LAYOUT_FONT_FAMILIES,
+  PAGE_ELEMENTS
 } from '@shared/domain/constants'
 import { displayArea, pageFrame, ptToMm, snapTextCenterX } from '@shared/domain/page/geometry'
 import { shootingInfoText } from '@shared/domain/photo/shootingInfo'
@@ -304,9 +305,12 @@ export function PreviewPanel() {
   }, [removeElementRequest, selectedElement, clearElementSelection])
 
   const jumpToPage = useCallback(() => {
-    const target = Number(jumpValue)
-    if (!Number.isFinite(target)) return
-    gotoPage(Math.trunc(target) - 1)
+    const trimmed = jumpValue.trim()
+    // 空串与小数都不猜：跳页只接受明确的整数页码
+    if (trimmed === '') return
+    const target = Number(trimmed)
+    if (!Number.isInteger(target)) return
+    gotoPage(target - 1)
     setJumpValue('')
   }, [gotoPage, jumpValue])
 
@@ -349,10 +353,13 @@ export function PreviewPanel() {
       const pairCenterX = pairedPhoto === undefined ? null : pairedPhoto.rect.x + pairedPhoto.rect.w / 2
       let moved = false
       const move = (moveEvent: PointerEvent): void => {
-        const dx = (moveEvent.clientX - startX) / scale
-        const dy = (moveEvent.clientY - startY) / scale
-        if (!moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return
+        // 死区按屏幕像素判定：换算成毫米会随缩放变化，缩小视图里会变得过于敏感
+        const pxDx = moveEvent.clientX - startX
+        const pxDy = moveEvent.clientY - startY
+        if (!moved && Math.abs(pxDx) < EDITOR_PREVIEW.dragStartPx && Math.abs(pxDy) < EDITOR_PREVIEW.dragStartPx) return
         moved = true
+        const dx = pxDx / scale
+        const dy = pxDy / scale
         const position =
           pairCenterX === null
             ? { x: originX + dx, y: originY + dy }
@@ -398,7 +405,7 @@ export function PreviewPanel() {
         const dx = (moveEvent.clientX - startX) / scale
         // 角手柄按水平位移求宽度：高度由照片宽高比派生，纵向只影响上下锚点
         let width = corner === 'sw' || corner === 'nw' ? origin.w - dx : origin.w + dx
-        width = Math.max(20, width)
+        width = Math.max(PAGE_ELEMENTS.photoMinWidthMm, width)
         const height = width / aspect
         const x = corner === 'sw' || corner === 'nw' ? origin.x + origin.w - width : origin.x
         const y = corner === 'ne' || corner === 'nw' ? origin.y + origin.h - height : origin.y
@@ -1083,7 +1090,7 @@ function ElementBox(props: ElementBoxProps) {
           style={{
             fontFamily: `"${element.fontFamily}"`,
             fontSize: `${ptToMm(element.fontSizePt)}mm`,
-            lineHeight: 1.6
+            lineHeight: PAGE_ELEMENTS.lineHeight
           }}
           dangerouslySetInnerHTML={{ __html: html }}
         />

@@ -394,41 +394,6 @@
   transform-origin: top left;
 }
 
-/* 叠加层落在页面坐标系内，几何一律 mm（AGENTS.md §3.8） */
-.slotLayer {
-  position: absolute;
-  inset: 0;
-}
-
-.slotBox {
-  position: absolute;
-  box-sizing: border-box;
-  cursor: pointer;
-}
-
-.slotSelected {
-  border: 0.8mm dashed rgba(20, 20, 20, 0.8);
-  background: rgba(255, 255, 255, 0.08);
-}
-
-/* 裁切视点手柄：6mm 的圆点在 0.4 倍预览下仍然可点，打印媒体下整层隐藏 */
-.focusHandle {
-  position: absolute;
-  width: 6mm;
-  height: 6mm;
-  margin: -3mm 0 0 -3mm;
-  border: 1mm solid #ffffff;
-  border-radius: 50%;
-  background: #1a1a18;
-  box-shadow: 0 0 0 0.6mm rgba(0, 0, 0, 0.35);
-  cursor: grab;
-  touch-action: none;
-}
-
-.focusHandle:active {
-  cursor: grabbing;
-}
-
 /* ------------------------------ 自由版面编辑器 ------------------------------ */
 
 /* 元素属性条：与主工具条同一密度，只在选中版面元素时出现 */

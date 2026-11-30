@@ -1,8 +1,9 @@
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { CSS_PX_PER_MM, EDITOR_PAGE_RAIL, PROJECT_DIRS } from '@shared/domain/constants'
 import { pageFrame } from '@shared/domain/page/geometry'
 import type { ProjectDocument } from '@shared/domain/project/schema'
 import { FreePage } from '@shared/magazine'
-import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from 'react'
+import { memo, useEffect, useRef, useState, type CSSProperties, type DragEvent } from 'react'
 import styles from './PageRail.module.css'
 
 interface PageRailProps {
@@ -22,7 +23,7 @@ interface PageRailProps {
  * 缩略图直接复用 `FreePage` 与缩略图派生档，不另做一套页面渲染；
  * 只是把整页按页宽等比缩到固定像素宽度，排版与打印仍是同一份实现。
  */
-export function PageRail({ document, pageIndex, imageVersion, writable, onSelect, onReorder }: PageRailProps) {
+function PageRailImpl({ document, pageIndex, imageVersion, writable, onSelect, onReorder }: PageRailProps) {
   const listRef = useRef<HTMLOListElement>(null)
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dropIndex, setDropIndex] = useState<number | null>(null)
@@ -35,10 +36,24 @@ export function PageRail({ document, pageIndex, imageVersion, writable, onSelect
     '--pz-rail-zoom': scale
   } as CSSProperties
 
-  // 翻页后让当前页缩略图留在视野里；只滚这一栏，不带动画布
+  // 行高由页宽等比换算：虚拟滚动要求固定行高，朝向变化时重新测量（AGENTS.md §4.9）
+  const rowHeight = EDITOR_PAGE_RAIL.thumbWidthPx * (frame.heightMm / frame.widthMm) + EDITOR_PAGE_RAIL.rowGapPx
+  const virtualizer = useVirtualizer({
+    count: document.pages.length,
+    getScrollElement: () => listRef.current,
+    estimateSize: () => rowHeight,
+    overscan: EDITOR_PAGE_RAIL.overscan
+  })
+
   useEffect(() => {
-    listRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' })
-  }, [pageIndex, document.pages.length])
+    virtualizer.measure()
+  }, [rowHeight, virtualizer])
+
+  // 翻页后让当前页缩略图留在视野里；被虚拟化掉的页也要滚得到
+  useEffect(() => {
+    if (document.pages.length === 0) return
+    virtualizer.scrollToIndex(pageIndex, { align: 'auto' })
+  }, [pageIndex, document.pages.length, virtualizer])
 
   const finishDrag = (): void => {
     setDraggingId(null)
@@ -94,11 +109,21 @@ export function PageRail({ document, pageIndex, imageVersion, writable, onSelect
         if (writable && draggingId !== null) event.preventDefault()
       }}
     >
-      {document.pages.map((page, index) => (
+      {virtualizer.getVirtualItems().map((row) => {
+        const page = document.pages[row.index]
+        if (page === undefined) return null
+        const index = row.index
+        return (
         <li
           key={page.id}
           className={styles.item}
-          style={frameStyle}
+          style={{
+            ...frameStyle,
+            position: 'absolute',
+            top: row.start,
+            left: '50%',
+            transform: 'translateX(-50%)'
+          }}
           data-drop-before={dropIndex === index ? 'true' : undefined}
           data-drop-after={dropIndex === document.pages.length && index === document.pages.length - 1 ? 'true' : undefined}
         >
@@ -132,7 +157,11 @@ export function PageRail({ document, pageIndex, imageVersion, writable, onSelect
             </span>
           </button>
         </li>
-      ))}
+        )
+      })}
     </ol>
   )
 }
+
+/** 页多时只渲染可见缩略图：页面数只影响滚动高度，不影响 DOM 规模 */
+export const PageRail = memo(PageRailImpl)

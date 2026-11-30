@@ -1,6 +1,6 @@
 import { forwardRef, useImperativeHandle, type CSSProperties } from 'react'
 import { ptToMm } from '@shared/domain/page/geometry'
-import type { LayoutFontFamily } from '@shared/domain/constants'
+import { PAGE_ELEMENTS, type LayoutFontFamily } from '@shared/domain/constants'
 import type { RichText, TextRectMm } from '@shared/domain/project/schema'
 import { useRichTextSurface, type TextFormatCommand } from './useRichTextSurface'
 import styles from './PageTextEditor.module.css'
@@ -60,7 +60,7 @@ export const PageTextEditor = forwardRef<PageTextEditorHandle, PageTextEditorPro
     width: `${rect.w}mm`,
     fontFamily: `"${fontFamily}"`,
     fontSize: `${ptToMm(fontSizePt)}mm`,
-    lineHeight: '1.6'
+    lineHeight: String(PAGE_ELEMENTS.lineHeight)
   } as CSSProperties
 
   return (

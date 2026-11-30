@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   DndContext,
   DragOverlay,
@@ -59,7 +59,7 @@ function usageByPhoto(pages: readonly PageItem[]): Map<string, number> {
   return counts
 }
 
-export function PhotoList() {
+function PhotoListImpl() {
   const session = useProjectSession((state) => state.session)
   const selectedId = useEditorUi((state) => state.selectedPhotoId)
   const selectPhoto = useEditorUi((state) => state.selectPhoto)
@@ -101,7 +101,11 @@ export function PhotoList() {
   // 只读会话不生成缓存（AGENTS.md §3.6）；进度走事件流，界面不轮询。
   useEffect(() => {
     const root = session?.root
-    if (root === undefined || !writable || photosKey === '') return
+    if (root === undefined || !writable || photosKey === '') {
+      // 转为只读或缺会话时必须收掉进度条，否则会永久停在上一次的进度上
+      setThumbProgress(null)
+      return
+    }
     const requestId = crypto.randomUUID()
     let active = true
     // 进度事件可能晚于请求完成到达（首帧立即可见 + 跨进程投递顺序），结束后必须忽略，
@@ -524,3 +528,6 @@ function Thumbnail({ photo, version }: { photo: PhotoItem; version: number }) {
     </span>
   )
 }
+
+/** 无 props、状态全部来自 store：memo 只为挡掉父组件（工作区文档变化）带来的无意义重渲染 */
+export const PhotoList = memo(PhotoListImpl)

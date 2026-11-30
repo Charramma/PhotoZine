@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import type { OpenOutcome } from '@shared/ipc/contract'
 import type { Issue } from '@shared/domain/project/invariants'
+import { userReason } from '@shared/domain/userError'
 import { onMenuCommand } from '../api/menu'
 import { closeProject, openProject, pickProjectFolder } from '../api/project'
 import { runRedo, runUndo } from '../store/documentCommands'
@@ -56,7 +57,7 @@ function saveHint(session: ProjectSession): { text: string; className: string | 
  * 顶栏（需求文档 §6.2）：项目身份、撤销/重做与保存状态常驻，
  * 打开/关闭项目的两个入口也在这里 —— 左栏因此只剩照片与描述等编辑内容。
  */
-export function EditorTopBar() {
+function EditorTopBarImpl() {
   const session = useProjectSession((state) => state.session)
   const undoLabel = useDocumentHistory(undoLabelOf)
   const redoLabel = useDocumentHistory(redoLabelOf)
@@ -82,23 +83,35 @@ export function EditorTopBar() {
 
   /** 会话本身由主进程广播、界面镜像（`api/project` 的 `startSessionMirror`），这里只请求与说明结果 */
   const choose = useCallback(async (): Promise<void> => {
-    const picked = await pickProjectFolder()
-    if (picked.root === null || !(await discardCurrent())) return
-    const outcome = await openProject(picked.root)
-    setRejection(rejectionOf(outcome))
+    try {
+      const picked = await pickProjectFolder()
+      if (picked.root === null || !(await discardCurrent())) return
+      const outcome = await openProject(picked.root)
+      setRejection(rejectionOf(outcome))
+    } catch (error) {
+      setRejection(userReason(error))
+    }
   }, [discardCurrent])
 
   const close = useCallback(async (): Promise<void> => {
-    await discardCurrent()
-    setRejection(null)
+    try {
+      await discardCurrent()
+      setRejection(null)
+    } catch (error) {
+      setRejection(userReason(error))
+    }
   }, [discardCurrent])
 
   // 新建成功后先收口当前项目，再打开新项目：失败时新文件夹仍然是一个可用的空项目
   const created = useCallback(
     async (root: string): Promise<void> => {
-      if (!(await discardCurrent())) return
-      const outcome = await openProject(root)
-      setRejection(rejectionOf(outcome))
+      try {
+        if (!(await discardCurrent())) return
+        const outcome = await openProject(root)
+        setRejection(rejectionOf(outcome))
+      } catch (error) {
+        setRejection(userReason(error))
+      }
     },
     [discardCurrent]
   )
@@ -209,3 +222,6 @@ export function EditorTopBar() {
     </>
   )
 }
+
+/** 无 props、状态全部来自 store：memo 挡掉父组件因文档变化引起的重渲染 */
+export const EditorTopBar = memo(EditorTopBarImpl)
