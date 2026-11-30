@@ -792,7 +792,7 @@ async function runFreeLayoutChecks(editorSession) {
     )
     // 描述框吸附：先拖离照片中心，再拖到中心附近 0.8mm，松手后应与照片中心对齐
     const dragDescription = async (byMm) => {
-      await editorSession.evaluate(`(async () => {
+      const guide = await editorSession.evaluate(`(async () => {
         const area = document.querySelector('[data-pz-display-area]')
         const pxPerMm = area.getBoundingClientRect().width / parseFloat(area.style.width)
         const desc = area.querySelector('[data-smoke="preview-element"][data-element-kind="description"]')
@@ -807,20 +807,35 @@ async function runFreeLayoutChecks(editorSession) {
         fire(desc, 'pointerdown', origin.x, origin.y)
         await new Promise((resolve) => setTimeout(resolve, 30))
         fire(window, 'pointermove', origin.x + dx, origin.y)
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        const line = document.querySelector('[data-smoke="snap-guide"]')
+        const observed = line === null ? null : {
+          left: parseFloat(line.style.left),
+          height: line.getBoundingClientRect().height,
+          color: getComputedStyle(line).borderLeftColor
+        }
         fire(window, 'pointerup', origin.x + dx, origin.y)
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        return observed
       })()`)
       await waitForSaved(editorSession)
       const saved = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
-      return saved.pages.at(-1).elements.find((element) => element.kind === 'description').rect
+      return { rect: saved.pages.at(-1).elements.find((element) => element.kind === 'description').rect, guide }
     }
     await dragDescription(12)
-    const snappedRect = await dragDescription(null)
+    const snapMove = await dragDescription(null)
     const snappedDoc = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
     const snappedPhoto = snappedDoc.pages.at(-1).elements.find((element) => element.kind === 'photo').rect
+    const photoCenter = snappedPhoto.x + snappedPhoto.w / 2
     record(
       '描述中心拖到照片中心附近时自动吸附成轴对称',
-      Math.abs(snappedRect.x + snappedRect.w / 2 - (snappedPhoto.x + snappedPhoto.w / 2)) <= 0.05,
-      `描述中心 ${(snappedRect.x + snappedRect.w / 2).toFixed(1)} / 照片中心 ${(snappedPhoto.x + snappedPhoto.w / 2).toFixed(1)}`
+      Math.abs(snapMove.rect.x + snapMove.rect.w / 2 - photoCenter) <= 0.05,
+      `描述中心 ${(snapMove.rect.x + snapMove.rect.w / 2).toFixed(1)} / 照片中心 ${photoCenter.toFixed(1)}`
+    )
+    record(
+      '吸附命中时显示淡蓝色中轴线',
+      snapMove.guide !== null && Math.abs(snapMove.guide.left - photoCenter) <= 0.2 && snapMove.guide.height > 0,
+      JSON.stringify(snapMove.guide)
     )
 
     const photoRectBefore = afterText.pages.at(-1).elements.find((element) => element.kind === 'photo').rect

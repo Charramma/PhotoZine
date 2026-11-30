@@ -24,6 +24,8 @@
   --pz-ui-placeholder: #ece9e4;
   --pz-ui-accent: #2f5d8a;
   --pz-ui-accent-soft: rgba(47, 93, 138, 0.12);
+  /* 吸附提示中轴线：比强调色更浅，只做定位参考，不抢照片的视觉重心 */
+  --pz-ui-snap: #7aaed6;
   --pz-ui-font: system-ui, 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
   --pz-ui-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
 

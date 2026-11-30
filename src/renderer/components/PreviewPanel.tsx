@@ -130,6 +130,8 @@ export function PreviewPanel() {
   const [confirmRemovePage, setConfirmRemovePage] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [editingElementId, setEditingElementId] = useState<string | null>(null)
+  /** 吸附命中时中轴线的位置（显示区 mm）；未命中为 null */
+  const [snapGuideX, setSnapGuideX] = useState<number | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const gestureCleanupRef = useRef<(() => void) | null>(null)
   const textEditorRef = useRef<PageTextEditorHandle>(null)
@@ -346,9 +348,12 @@ export function PreviewPanel() {
                 pairCenterX,
                 EDITOR_SNAP.centerThresholdMm
               )
+        // 只有真的对齐到照片中心才亮中轴线：拖动结果本身没变就不提示
+        setSnapGuideX(pairCenterX !== null && position.x !== originX + dx ? pairCenterX : null)
         runMoveElement(page.id, element.id, position, `move:${page.id}:${element.id}`)
       }
       const finish = (): void => {
+        setSnapGuideX(null)
         window.removeEventListener('pointermove', move)
         window.removeEventListener('pointerup', finish)
         window.removeEventListener('pointercancel', finish)
@@ -529,6 +534,14 @@ export function PreviewPanel() {
       <div className={styles.editorLayer}>
         <div className={styles.canvasBackdrop} onPointerDown={clearWorkspaceSelection} data-smoke="preview-canvas" />
         <div className={styles.guide} aria-hidden="true" />
+        {snapGuideX !== null && (
+          <div
+            className={styles.snapGuide}
+            style={{ left: `${snapGuideX}mm` }}
+            aria-hidden="true"
+            data-smoke="snap-guide"
+          />
+        )}
         {page.elements.map((element) =>
           element.id === editingElementId ? null : (
             <ElementBox

@@ -472,6 +472,16 @@
   pointer-events: none;
 }
 
+/* 吸附提示：描述中心对齐照片中心时，出现一条贯穿显示区的淡蓝中轴线；只在编辑叠加层里 */
+.snapGuide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 0.25mm solid var(--pz-ui-snap);
+  pointer-events: none;
+}
+
 .elementBox {
   position: absolute;
   box-sizing: border-box;
