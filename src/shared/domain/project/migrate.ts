@@ -88,7 +88,7 @@ export function migrateProject(raw: unknown, migrations: readonly Migration[]): 
     }
     current = migration.apply(current)
     current['schemaVersion'] = migration.to
-    steps.push({ path: 'schemaVersion', message: `已迁移 v${migration.from} → v${migration.to}（${migration.label}）` })
+    steps.push({ path: 'schemaVersion', message: '项目文件已升级到当前版本' })
     from = migration.to
   }
 

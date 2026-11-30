@@ -104,7 +104,7 @@ describe('打开项目', () => {
     await closeProject(root)
     const reopened = await openOk(root)
     expect(reopened.missingPhotoIds).toEqual([gone.id])
-    expect(reopened.warnings.some((issue) => issue.message.includes('I-06'))).toBe(true)
+    expect(reopened.warnings.some((issue) => issue.code === 'I-06')).toBe(true)
   })
 
   it('自动修复项只上报，打开过程绝不写盘', async () => {
@@ -129,7 +129,7 @@ describe('打开项目', () => {
     const project = await openOk(root)
     const rect = project.document.pages[0]?.elements[0]?.rect
     expect(rect?.x).toBeLessThan(9999)
-    expect(project.fixes.some((fix) => fix.message.includes('I-09'))).toBe(true)
+    expect(project.fixes.some((fix) => fix.code === 'I-09')).toBe(true)
     expect(await readText(dataPath(root))).toBe(before)
   })
 
@@ -138,7 +138,7 @@ describe('打开项目', () => {
     await writeText(dataPath(root), JSON.stringify({ ...makeDocument(), legacyIntro: '旧字段' }, null, 2))
 
     const project = await openOk(root)
-    expect(project.warnings.some((issue) => issue.message === '未知字段已剔除')).toBe(true)
+    expect(project.warnings.some((issue) => issue.message === '项目文件里有无法识别的字段，已忽略')).toBe(true)
     expect(project.document).not.toHaveProperty('legacyIntro')
   })
 

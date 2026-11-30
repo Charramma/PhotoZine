@@ -94,7 +94,7 @@ describe('schemaVersion 迁移链', () => {
     expect(outcome.kind).toBe('migrated')
     if (outcome.kind !== 'migrated') return
     expect(outcome.document['schemaVersion']).toBe(PROJECT_SCHEMA_VERSION)
-    expect(outcome.steps.map((step) => step.message).join()).toContain('v0 → v2')
+    expect(outcome.steps).toHaveLength(1)
     expect(outcome.document['meta']).toMatchObject({ name: '夏日纪行' })
     expect(outcome.document['version']).toBeUndefined()
   })

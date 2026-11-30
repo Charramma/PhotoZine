@@ -127,7 +127,7 @@ describe('validateProject：自动修复', () => {
 describe('未知字段', () => {
   it('只告警、不阻断打开', () => {
     const raw = { ...makeDocument(), legacyCover: 'x' } as unknown
-    expect(collectUnknownFields(raw)).toEqual([{ path: 'legacyCover', message: '未知字段已剔除' }])
+    expect(collectUnknownFields(raw)).toEqual([{ path: 'legacyCover', message: '项目文件里有无法识别的字段，已忽略' }])
     const report = validateProject(raw)
     expect(report.status).toBe('valid')
     expect(report.warnings).toHaveLength(1)

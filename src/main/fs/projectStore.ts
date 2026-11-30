@@ -159,7 +159,7 @@ async function readFromDisk(root: string): Promise<DiskRead> {
     warnings: [
       {
         path: PROJECT_FILES.data,
-        message: `${PROJECT_FILES.data} 已损坏，已改用 ${PROJECT_FILES.backup} 的内容；下次保存会把损坏文本另存为 ${PROJECT_FILES.damaged} 供诊断，备份不会被损坏内容覆盖`
+        message: '项目文件已损坏，已从备份恢复；下次保存会把损坏的文件另存一份供排查'
       },
       ...fromBackup.warnings
     ],
@@ -225,7 +225,7 @@ export async function openProject(root: string): Promise<OpenOutcome> {
       warnings: [
         ...read.warnings,
         ...missingPhotoIds.map(
-          (id): Issue => ({ path: `${PROJECT_DIRS.photos}.${id}`, message: '原图文件缺失，已从排版临时摘除（I-06）' })
+          (id): Issue => ({ path: `${PROJECT_DIRS.photos}.${id}`, code: 'I-06', message: '原图文件缺失，已暂时从版面移除' })
         )
       ],
       missingPhotoIds,

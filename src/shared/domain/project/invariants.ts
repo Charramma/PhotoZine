@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ASPECT_EPSILON, PAGE_ELEMENTS } from '../constants'
+import { ASPECT_EPSILON } from '../constants'
 import { clampFontSizePt, clampPhotoRect, clampTextRect, displayArea } from '../page/geometry'
 import { projectDocumentSchema, type PageElement, type ProjectDocument } from './schema'
 
@@ -11,8 +11,8 @@ import { projectDocumentSchema, type PageElement, type ProjectDocument } from '.
  * v2 起不再有模板可查：元素引用、显示区边界与照片宽高比是全部版面不变式。
  */
 
-/** 一条判定结果：路径 + 人话说明（跨进程也用它，见 `ipc/contract.ts`） */
-export const issueSchema = z.object({ path: z.string(), message: z.string() })
+/** 一条判定结果：路径 + 规则编号 + 人话说明（跨进程也用它，见 `ipc/contract.ts`）；路径与编号只进日志，不进界面 */
+export const issueSchema = z.object({ path: z.string(), code: z.string().optional(), message: z.string() })
 export type Issue = z.infer<typeof issueSchema>
 
 export interface ProjectReport {
@@ -62,7 +62,7 @@ function walkSchema(value: unknown, schema: unknown, path: string[], out: Issue[
     for (const key of Object.keys(record)) {
       const inner: unknown = schema.shape[key]
       if (inner === undefined) {
-        out.push({ path: [...path, key].join('.'), message: '未知字段已剔除' })
+        out.push({ path: [...path, key].join('.'), message: '项目文件里有无法识别的字段，已忽略' })
       } else {
         walkSchema(record[key], inner, [...path, key], out)
       }
@@ -96,10 +96,10 @@ export function validateProject(raw: unknown): ProjectReport {
   const duplicatePhotoIds = findDuplicates(document.photos.map((photo) => photo.id))
   const duplicatePageIds = findDuplicates(document.pages.map((page) => page.id))
   if (duplicatePhotoIds.length > 0) {
-    errors.push({ path: 'photos', message: `照片标识重复：${duplicatePhotoIds.join('、')}（I-02）` })
+    errors.push({ path: 'photos', code: 'I-02', message: '项目里有照片使用了重复的标识，无法打开' })
   }
   if (duplicatePageIds.length > 0) {
-    errors.push({ path: 'pages', message: `页面标识重复：${duplicatePageIds.join('、')}（I-02）` })
+    errors.push({ path: 'pages', code: 'I-02', message: '项目里有页面使用了重复的标识，无法打开' })
   }
   if (errors.length > 0) {
     return { status: 'invalid', document: null, fixes, warnings, errors }
@@ -113,7 +113,7 @@ export function validateProject(raw: unknown): ProjectReport {
     const expected = photo.displayWidth / photo.displayHeight
     if (Math.abs(expected - photo.aspect) > ASPECT_EPSILON) {
       photo.aspect = expected
-      fixes.push({ path: `photos.${photo.id}`, message: '宽高比与显示尺寸不一致，已重算（I-07）' })
+      fixes.push({ path: `photos.${photo.id}`, code: 'I-07', message: '照片的宽高比与显示尺寸不一致，已按原图比例修正' })
     }
   }
 
@@ -124,11 +124,11 @@ export function validateProject(raw: unknown): ProjectReport {
     const keptIds = new Set<string>()
     page.elements = page.elements.filter((element) => {
       if (!knownPhotoIds.has(element.photoId)) {
-        fixes.push({ path: `${at}.elements`, message: '元素引用的照片不存在，已移除该元素（I-03）' })
+        fixes.push({ path: `${at}.elements`, code: 'I-03', message: '版面引用的照片不存在，相关元素已移除' })
         return false
       }
       if (keptIds.has(element.id)) {
-        fixes.push({ path: `${at}.elements`, message: '同页元素标识重复，已保留首个（I-02）' })
+        fixes.push({ path: `${at}.elements`, code: 'I-02', message: '同一页出现重复元素，已保留第一个' })
         return false
       }
       keptIds.add(element.id)
@@ -161,7 +161,7 @@ function fixElement(
     const clamped = clampPhotoRect(element.rect, aspect, area)
     if (clamped.changed) {
       element.rect = clamped.rect
-      fixes.push({ path: `${path}.rect`, message: '照片超出显示区或宽高比不正确，已收敛（I-09）' })
+      fixes.push({ path: `${path}.rect`, code: 'I-09', message: '照片超出页面范围，已调整到页内' })
     }
     return
   }
@@ -169,14 +169,15 @@ function fixElement(
   const clamped = clampTextRect(element.rect, area)
   if (clamped.changed) {
     element.rect = clamped.rect
-    fixes.push({ path: `${path}.rect`, message: '描述文字超出显示区，已收敛（I-09）' })
+    fixes.push({ path: `${path}.rect`, code: 'I-09', message: '描述文字超出页面范围，已调整到页内' })
   }
   const size = clampFontSizePt(element.fontSizePt)
   if (size !== element.fontSizePt) {
     element.fontSizePt = size
     fixes.push({
       path: `${path}.fontSizePt`,
-      message: `描述字号超出 ${PAGE_ELEMENTS.minFontSizePt}–${PAGE_ELEMENTS.maxFontSizePt}pt，已收敛（I-09）`
+      code: 'I-09',
+      message: '描述字号超出允许范围，已调整'
     })
   }
 }

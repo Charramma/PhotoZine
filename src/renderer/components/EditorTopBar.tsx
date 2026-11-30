@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { OpenOutcome } from '@shared/ipc/contract'
+import type { Issue } from '@shared/domain/project/invariants'
 import { onMenuCommand } from '../api/menu'
 import { closeProject, openProject, pickProjectFolder } from '../api/project'
 import { runRedo, runUndo } from '../store/documentCommands'
@@ -23,8 +24,15 @@ function rejectionOf(outcome: OpenOutcome): string | null {
     case 'newer-version':
       return `项目的文件版本是 v${outcome.version}，高于本应用，已按只读处理，请先升级应用`
     case 'corrupt':
-      return `项目文件读不出来：${outcome.errors.map((error) => error.message).join('；')}（涉及 ${outcome.inspected.join('、')}）`
+      return '项目文件已损坏或格式不正确，无法打开。请从备份恢复 project.json，或新建项目重新导入照片'
   }
+}
+
+/** 同一句话可能对应多个元素：界面只按文案合并计数，路径与规则编号只留在日志里 */
+function noticeGroups(notices: readonly Issue[]): { message: string; count: number }[] {
+  const counts = new Map<string, number>()
+  for (const notice of notices) counts.set(notice.message, (counts.get(notice.message) ?? 0) + 1)
+  return [...counts].map(([message, count]) => ({ message, count }))
 }
 
 const SAVED_TIME = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
@@ -181,10 +189,10 @@ export function EditorTopBar() {
       {session?.readOnlyReason != null && <p className={styles.readOnly}>{session.readOnlyReason}</p>}
       {session !== null && session.notices.length > 0 && (
         <ul className={styles.notices}>
-          {session.notices.map((notice) => (
-            <li key={`${notice.path}:${notice.message}`}>
-              {notice.path === '' ? '' : `${notice.path}：`}
+          {noticeGroups(session.notices).map((notice) => (
+            <li key={notice.message} data-smoke="project-notice">
               {notice.message}
+              {notice.count > 1 ? `（共 ${notice.count} 处）` : ''}
             </li>
           ))}
         </ul>
