@@ -792,6 +792,39 @@ async function runFreeLayoutChecks(editorSession) {
       8000
     )
 
+    const rulerInfo = await editorSession.evaluate(`(() => {
+      const top = document.querySelector('[data-smoke="ruler-top"]')
+      const left = document.querySelector('[data-smoke="ruler-left"]')
+      const corner = document.querySelector('[data-smoke="ruler-corner"]')
+      return {
+        top: top !== null,
+        left: left !== null,
+        unit: corner?.textContent ?? '',
+        labels: document.querySelectorAll('[data-smoke="ruler-label"]').length
+      }
+    })()`)
+    record(
+      '工作区上边与左边带毫米标尺',
+      rulerInfo.top === true && rulerInfo.left === true && rulerInfo.unit === 'mm' && rulerInfo.labels >= 4,
+      JSON.stringify(rulerInfo)
+    )
+
+    await editorSession.evaluate(`(() => {
+      const stage = document.querySelector('[data-smoke="preview-stage"]')
+      const rect = stage.getBoundingClientRect()
+      stage.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2
+      }))
+    })()`)
+    const rulerCursor = await waitFor(
+      '标尺出现鼠标位置指示线',
+      async () => ((await editorSession.evaluate(`document.querySelector('[data-smoke="ruler-cursor"]') !== null`)) ? true : null),
+      4000
+    ).catch(() => false)
+    record('鼠标在画布上移动时标尺显示当前位置', rulerCursor === true)
+
     const beforeReorder = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
     const firstPageId = beforeReorder.pages[0].id
     const lastPageId = beforeReorder.pages.at(-1).id

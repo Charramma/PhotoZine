@@ -44,6 +44,7 @@ import {
 import { useEditorUi } from '../store/editorUi'
 import { useProjectSession } from '../store/projectSession'
 import { ConfirmDialog } from './ConfirmDialog'
+import { CanvasRulers } from './CanvasRulers'
 import { ExportDialog } from './ExportDialog'
 import { PageTextEditor, type PageTextEditorHandle, type TextFormatCommand } from './PageTextEditor'
 import { PageRail } from './PageRail'
@@ -135,6 +136,7 @@ export function PreviewPanel() {
   /** 吸附命中时中轴线的位置（显示区 mm）；未命中为 null */
   const [snapGuideX, setSnapGuideX] = useState<number | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
+  const pageRef = useRef<HTMLDivElement>(null)
   const gestureCleanupRef = useRef<(() => void) | null>(null)
   const textEditorRef = useRef<PageTextEditorHandle>(null)
 
@@ -850,6 +852,7 @@ export function PreviewPanel() {
               className={styles.scaler}
               style={frameStyle}
               data-smoke="preview-page"
+              ref={pageRef}
             >
               <div className={styles.scaled}>
                 <FreePage
@@ -865,6 +868,9 @@ export function PreviewPanel() {
             </div>
           )}
         </div>
+        {page !== undefined && document !== undefined && (
+          <CanvasRulers stageRef={stageRef} pageRef={pageRef} widthMm={frame.widthMm} />
+        )}
       </div>
 
       <div className={styles.footer}>

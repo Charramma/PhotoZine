@@ -1,0 +1,112 @@
+/*
+ * 标尺覆盖层：只做定位参考，pointer-events 全部穿透，不改变画布布局，
+ * 也不进入打印（AGENTS.md §3.7、§3.8）。
+ */
+
+.host {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.top,
+.left,
+.corner {
+  position: absolute;
+  background: var(--pz-ui-ruler-bg);
+}
+
+.top {
+  height: 22px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--pz-ui-border-strong);
+  border-radius: var(--pz-ui-radius) var(--pz-ui-radius) 0 0;
+}
+
+.left {
+  width: 22px;
+  overflow: hidden;
+  border-right: 1px solid var(--pz-ui-border-strong);
+  border-radius: var(--pz-ui-radius) 0 0 var(--pz-ui-radius);
+}
+
+.corner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  font-size: 8px;
+  letter-spacing: 0.02em;
+  color: var(--pz-ui-muted);
+  border-right: 1px solid var(--pz-ui-border-strong);
+  border-bottom: 1px solid var(--pz-ui-border-strong);
+  border-radius: var(--pz-ui-radius) 0 0 0;
+  z-index: 1;
+}
+
+.tick {
+  position: absolute;
+  background: var(--pz-ui-border-strong);
+}
+
+.tickMinorTop {
+  composes: tick;
+  bottom: 0;
+  width: 1px;
+  height: 4px;
+}
+
+.tickMajorTop {
+  composes: tick;
+  bottom: 0;
+  width: 1px;
+  height: 8px;
+}
+
+.tickMinorLeft {
+  composes: tick;
+  right: 0;
+  width: 4px;
+  height: 1px;
+}
+
+.tickMajorLeft {
+  composes: tick;
+  right: 0;
+  width: 8px;
+  height: 1px;
+}
+
+.labelTop {
+  position: absolute;
+  top: 1px;
+  font-size: 9px;
+  line-height: 1;
+  color: var(--pz-ui-muted);
+  transform: translateX(-50%);
+}
+
+.labelLeft {
+  position: absolute;
+  left: 2px;
+  font-size: 9px;
+  line-height: 1;
+  color: var(--pz-ui-muted);
+  transform: translateY(-50%);
+}
+
+.cursorVertical {
+  position: absolute;
+  width: 1px;
+  background: var(--pz-ui-accent);
+  opacity: 0.55;
+}
+
+.cursorHorizontal {
+  position: absolute;
+  height: 1px;
+  background: var(--pz-ui-accent);
+  opacity: 0.55;
+}
