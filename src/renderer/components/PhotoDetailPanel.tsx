@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { PHOTO_NAME_MAX_LENGTH } from '@shared/domain/constants'
+import { shootingInfoText } from '@shared/domain/photo/shootingInfo'
 import { userReason } from '@shared/domain/userError'
 import type { PhotoItem } from '@shared/domain/project/schema'
 import { revealPhoto } from '../api/photo'
 import { runRenamePhoto } from '../store/documentCommands'
 import { useProjectSession } from '../store/projectSession'
+import { DescriptionEditor } from './DescriptionEditor'
 import styles from './PhotoDetailPanel.module.css'
 
 const TIME_FORMAT = new Intl.DateTimeFormat('zh-CN', {
@@ -147,6 +149,17 @@ export function PhotoDetailPanel({ photo }: { photo: PhotoItem }) {
           </dd>
         </div>
       </dl>
+
+      <section className={styles.description}>
+        <h3 className={styles.sectionTitle}>描述</h3>
+        <DescriptionEditor
+          key={photo.id}
+          photoId={photo.id}
+          description={photo.description}
+          shootingInfo={shootingInfoText(photo)}
+          writable={writable}
+        />
+      </section>
 
       <button type="button" onClick={() => void reveal()} data-smoke="photo-reveal">
         在文件管理器中显示

@@ -292,6 +292,18 @@ async function waitForSaved(editorSession) {
   )
 }
 
+/** 点确认前让 showModal 的焦点与关闭回调先落定：紧接着点会在个别机器上丢一次 */
+/** 确认对话框：`close('confirm')` 与点「确认」走同一条 `onClose → onConfirm` 回调 */
+async function confirmOpenDialog(editorSession) {
+  // showModal 的焦点与关闭回调需要先落定；close 事件是排队触发的，关闭后再让出一个任务周期
+  await sleep(200)
+  await editorSession.evaluate(`(() => {
+    const button = document.querySelector('dialog[open] [data-smoke="confirm-ok"]')
+    button?.closest('dialog')?.close('confirm')
+  })()`)
+  await sleep(200)
+}
+
 /**
  * 指针拖拽排序：用合成 `PointerEvent` 复现"按住手柄拖到另一行"。
  * dnd-kit 只认 `pointerdown` 落在手柄内、后续事件在文档上，因此合成事件与真实鼠标同路径。
@@ -438,7 +450,7 @@ async function runOrderChecks(editorSession) {
       dialogText.replace(/\s+/g, ' ').slice(0, 120)
     )
 
-    await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]').click()`)
+    await confirmOpenDialog(editorSession)
     await waitForOrder(editorSession, sortedAsc)
     await waitForSaved(editorSession)
     const afterSort = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
@@ -793,6 +805,20 @@ async function runFreeLayoutChecks(editorSession) {
       5000
     )
     record('选中素材照片时信息区只显示照片详情', photoSide === true)
+    await editorSession.evaluate(`(() => {
+      const editor = document.querySelector('[data-smoke="desc-editor"]')
+      editor.focus()
+      document.execCommand('insertText', false, '信息区写的描述')
+    })()`)
+    await waitForSaved(editorSession)
+    const afterPanelDescription = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    record(
+      '信息区可为照片添加描述',
+      JSON.stringify(afterPanelDescription.photos.find((photo) => photo.id === firstPhoto.id)?.description ?? {}).includes(
+        '信息区写的描述'
+      ),
+      '照片详情里的描述已落盘'
+    )
     await editorSession.evaluate(`document.querySelector('[data-smoke="preview-canvas"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 4, clientY: 4 }))`)
     const projectSide = await waitFor(
       '信息区回到项目信息',
@@ -1490,19 +1516,25 @@ async function runMaintenanceChecks(editorSession) {
           ? true
           : null
     )
-    await sleep(200)
-    await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]').click()`)
+    await confirmOpenDialog(editorSession)
     const clearedText = await waitFor(
       '缓存清理完成',
       async () => {
-        const text = await editorSession.evaluate(
-          `document.querySelector('[data-smoke="settings-notice"]')?.textContent ?? ''`
-        )
-        return text.includes('已清理') ? text : null
+        const state = await editorSession.evaluate(`(() => ({
+          notice: document.querySelector('[data-smoke="settings-notice"]')?.textContent ?? '',
+          error: document.querySelector('[data-smoke="settings-error"]')?.textContent ?? '',
+          dialogs: [...document.querySelectorAll('dialog[open]')].map((dialog) => dialog.querySelector('h2')?.textContent ?? '')
+        }))()`)
+        if (state.error !== '') throw new Error(`清理缓存失败：${state.error}`)
+        if (state.notice.includes('已清理')) return { text: state.notice }
+        if (!state.dialogs.includes('清理派生图缓存')) {
+          throw new Error(`确认框已关闭但既没有结果也没有报错（打开中：${state.dialogs.join(' / ')}）`)
+        }
+        return null
       },
       10000
     )
-    record('清理缓存给出扣减结果并触发重建', clearedText.includes('已清理'), clearedText)
+    record('清理缓存给出扣减结果并触发重建', clearedText.text.includes('已清理'), clearedText.text)
 
     const rebuilt = await waitFor(
       '缩略图自动重建',
@@ -1538,9 +1570,7 @@ async function runMaintenanceChecks(editorSession) {
             ? true
             : null
       )
-      // 让 showModal 的焦点与关闭回调先落定，再模拟点击
-      await sleep(200)
-      await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]').click()`)
+      await confirmOpenDialog(editorSession)
     }
 
     await removeViaDelete()
