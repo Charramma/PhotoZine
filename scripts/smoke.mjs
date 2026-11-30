@@ -790,6 +790,39 @@ async function runFreeLayoutChecks(editorSession) {
         mirrorState.boxHeight <= mirrorState.lineHeight * 1.6,
       JSON.stringify(mirrorState)
     )
+    // 描述框吸附：先拖离照片中心，再拖到中心附近 0.8mm，松手后应与照片中心对齐
+    const dragDescription = async (byMm) => {
+      await editorSession.evaluate(`(async () => {
+        const area = document.querySelector('[data-pz-display-area]')
+        const pxPerMm = area.getBoundingClientRect().width / parseFloat(area.style.width)
+        const desc = area.querySelector('[data-smoke="preview-element"][data-element-kind="description"]')
+        const photo = area.querySelector('[data-smoke="preview-element"][data-element-kind="photo"]')
+        const start = desc.getBoundingClientRect()
+        const target = photo.getBoundingClientRect()
+        const origin = { x: start.left + start.width / 2, y: start.top + start.height / 2 }
+        const dx = ${byMm} === null
+          ? target.left + target.width / 2 - origin.x + 0.8 * pxPerMm
+          : ${byMm} * pxPerMm
+        const fire = (node, type, x, y) => node.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: y }))
+        fire(desc, 'pointerdown', origin.x, origin.y)
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        fire(window, 'pointermove', origin.x + dx, origin.y)
+        fire(window, 'pointerup', origin.x + dx, origin.y)
+      })()`)
+      await waitForSaved(editorSession)
+      const saved = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+      return saved.pages.at(-1).elements.find((element) => element.kind === 'description').rect
+    }
+    await dragDescription(12)
+    const snappedRect = await dragDescription(null)
+    const snappedDoc = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    const snappedPhoto = snappedDoc.pages.at(-1).elements.find((element) => element.kind === 'photo').rect
+    record(
+      '描述中心拖到照片中心附近时自动吸附成轴对称',
+      Math.abs(snappedRect.x + snappedRect.w / 2 - (snappedPhoto.x + snappedPhoto.w / 2)) <= 0.05,
+      `描述中心 ${(snappedRect.x + snappedRect.w / 2).toFixed(1)} / 照片中心 ${(snappedPhoto.x + snappedPhoto.w / 2).toFixed(1)}`
+    )
+
     const photoRectBefore = afterText.pages.at(-1).elements.find((element) => element.kind === 'photo').rect
     await editorSession.evaluate(`(async () => {
       const box = document.querySelector('[data-smoke="preview-element"][data-element-kind="photo"]')

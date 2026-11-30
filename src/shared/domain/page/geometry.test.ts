@@ -6,7 +6,8 @@ import {
   clampTextRect,
   displayArea,
   pageFrame,
-  ptToMm
+  ptToMm,
+  snapTextCenterX
 } from './geometry'
 
 const portrait = { orientation: 'portrait' as const, marginsMm: { top: 15, right: 15, bottom: 15, left: 15 } }
@@ -27,6 +28,21 @@ describe('displayArea', () => {
     const area = displayArea({ orientation: 'landscape', marginsMm: { top: 200, right: 0, bottom: 200, left: 0 } })
     expect(area.h).toBe(PAGE_A4.widthMm - 120)
     expect(area.w).toBe(PAGE_A4.heightMm)
+  })
+})
+
+describe('snapTextCenterX', () => {
+  it('中心进入阈值时对齐目标中心', () => {
+    expect(snapTextCenterX({ x: 51, y: 20, w: 100 }, 100, 1.5)).toEqual({ x: 50, y: 20, w: 100 })
+  })
+
+  it('中心在阈值外保持拖动结果', () => {
+    const rect = { x: 48, y: 20, w: 100 }
+    expect(snapTextCenterX(rect, 100, 1.5)).toBe(rect)
+  })
+
+  it('按矩形宽度对齐中心，而不是把左上角对到目标中心', () => {
+    expect(snapTextCenterX({ x: 69, y: 20, w: 60 }, 100, 1.5)).toEqual({ x: 70, y: 20, w: 60 })
   })
 })
 

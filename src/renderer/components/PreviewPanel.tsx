@@ -12,9 +12,10 @@ import {
   CSS_PX_PER_MM,
   DERIVED_TIERS,
   EDITOR_PREVIEW,
+  EDITOR_SNAP,
   LAYOUT_FONT_FAMILIES
 } from '@shared/domain/constants'
-import { displayArea, pageFrame, ptToMm } from '@shared/domain/page/geometry'
+import { displayArea, pageFrame, ptToMm, snapTextCenterX } from '@shared/domain/page/geometry'
 import { shootingInfoText } from '@shared/domain/photo/shootingInfo'
 import type {
   DescriptionElement,
@@ -322,18 +323,30 @@ export function PreviewPanel() {
       const originX = element.rect.x
       const originY = element.rect.y
       const scale = pxPerMm()
+      // 描述框吸附到同一张照片的中心：让照片与描述保持轴对称（EDITOR_SNAP）
+      const pairedPhoto =
+        element.kind === 'description'
+          ? page.elements.find(
+              (candidate): candidate is PhotoElement =>
+                candidate.kind === 'photo' && candidate.photoId === element.photoId
+            )
+          : undefined
+      const pairCenterX = pairedPhoto === undefined ? null : pairedPhoto.rect.x + pairedPhoto.rect.w / 2
       let moved = false
       const move = (moveEvent: PointerEvent): void => {
         const dx = (moveEvent.clientX - startX) / scale
         const dy = (moveEvent.clientY - startY) / scale
         if (!moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return
         moved = true
-        runMoveElement(
-          page.id,
-          element.id,
-          { x: originX + dx, y: originY + dy },
-          `move:${page.id}:${element.id}`
-        )
+        const position =
+          pairCenterX === null
+            ? { x: originX + dx, y: originY + dy }
+            : snapTextCenterX(
+                { x: originX + dx, y: originY + dy, w: element.rect.w },
+                pairCenterX,
+                EDITOR_SNAP.centerThresholdMm
+              )
+        runMoveElement(page.id, element.id, position, `move:${page.id}:${element.id}`)
       }
       const finish = (): void => {
         window.removeEventListener('pointermove', move)

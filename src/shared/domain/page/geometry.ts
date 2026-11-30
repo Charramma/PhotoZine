@@ -109,6 +109,16 @@ export function clampTextRect(rect: TextRectMm, area: AreaMm): { rect: TextRectM
   return { rect: next, changed: next.x !== rect.x || next.y !== rect.y || next.w !== rect.w }
 }
 
+/**
+ * 拖动描述框时的轴对称吸附（编辑器交互）：中心离目标中心不超过阈值就横向对齐。
+ * 只改 x，y 仍是拖动结果；目标中心由调用方给出（当前页上同一张照片的中心）。
+ */
+export function snapTextCenterX(rect: TextRectMm, targetCenterX: number, thresholdMm: number): TextRectMm {
+  if (!Number.isFinite(targetCenterX)) return rect
+  if (Math.abs(rect.x + rect.w / 2 - targetCenterX) > thresholdMm) return rect
+  return { ...rect, x: roundMm(targetCenterX - rect.w / 2) }
+}
+
 export function isPhotoRectValid(rect: RectMm, aspect: number, area: AreaMm): boolean {
   return !clampPhotoRect(rect, aspect, area).changed
 }

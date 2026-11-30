@@ -302,6 +302,12 @@ export const EDITOR_PREVIEW = {
   fitPaddingPx: 32
 } as const
 
+/**
+ * 拖动时的吸附阈值（编辑器交互）：单位 mm。
+ * 描述框中心离同一页上照片中心不超过这个距离时，横向对齐成轴对称。
+ */
+export const EDITOR_SNAP = { centerThresholdMm: 1.5 } as const
+
 /** A4 的两种朝向：项目级唯一设置，所有页面共用（FR-LAYOUT-01） */
 export const PAGE_ORIENTATIONS = ['portrait', 'landscape'] as const
 export type PageOrientation = (typeof PAGE_ORIENTATIONS)[number]
