@@ -308,6 +308,9 @@ export const EDITOR_PREVIEW = {
  */
 export const EDITOR_SNAP = { centerThresholdMm: 1.5 } as const
 
+/** 工作区页面缩略图栏：缩略图按页宽换算缩放，宽度只在这里定义 */
+export const EDITOR_PAGE_RAIL = { thumbWidthPx: 104 } as const
+
 /** A4 的两种朝向：项目级唯一设置，所有页面共用（FR-LAYOUT-01） */
 export const PAGE_ORIENTATIONS = ['portrait', 'landscape'] as const
 export type PageOrientation = (typeof PAGE_ORIENTATIONS)[number]

@@ -755,6 +755,87 @@ async function runFreeLayoutChecks(editorSession) {
       JSON.stringify(dropped.elements.find((item) => item.kind === 'photo')?.rect)
     )
 
+    // 页面缩略图栏：按页渲染、当前页高亮、点击跳页；拖动缩略图调整页序（一次操作可撤销）
+    const railInfo = await editorSession.evaluate(`(() => {
+      const rail = document.querySelector('[data-smoke="page-rail"]')
+      if (rail === null) return null
+      const thumbs = [...rail.querySelectorAll('[data-smoke="page-thumb"]')]
+      const active = rail.querySelector('[aria-current="page"]')
+      return {
+        count: thumbs.length,
+        activeIndex: active === null ? -1 : Number(active.getAttribute('data-page-index')),
+        image: rail.querySelector('img')?.getAttribute('src') ?? ''
+      }
+    })()`)
+    record(
+      '页面缩略图按页渲染、高亮当前页并用缩略图档取图',
+      railInfo !== null && railInfo.count === 7 && railInfo.activeIndex === 6 && railInfo.image.includes('/thumbnails/'),
+      JSON.stringify(railInfo)
+    )
+    await editorSession.evaluate(`document.querySelector('[data-smoke="page-rail"] [data-page-index="0"]').click()`)
+    const jumped = await waitFor(
+      '点击缩略图跳到第 1 页',
+      async () =>
+        ((await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`)).includes('第 1')
+          ? true
+          : null),
+      8000
+    ).catch(() => false)
+    record('点击缩略图跳页', jumped === true)
+    await editorSession.evaluate(`document.querySelector('[data-smoke="page-rail"] [data-page-index="6"]').click()`)
+    await waitFor(
+      '回到第 7 页',
+      async () =>
+        ((await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`)).includes('第 7')
+          ? true
+          : null),
+      8000
+    )
+
+    const beforeReorder = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    const firstPageId = beforeReorder.pages[0].id
+    const lastPageId = beforeReorder.pages.at(-1).id
+    await editorSession.evaluate(`(async () => {
+      const rail = document.querySelector('[data-smoke="page-rail"]')
+      const items = [...rail.querySelectorAll('[data-smoke="page-thumb"]')]
+      const from = items[0]
+      const to = items[items.length - 1]
+      const transfer = new DataTransfer()
+      const box = to.getBoundingClientRect()
+      const options = { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: box.left + box.width / 2, clientY: box.bottom - 4 }
+      from.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      to.dispatchEvent(new DragEvent('dragover', options))
+      to.dispatchEvent(new DragEvent('drop', options))
+      from.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+    })()`)
+    await waitForSaved(editorSession)
+    const reordered = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    record(
+      '拖拽缩略图把第 1 页移到最后',
+      reordered.pages.at(-1)?.id === firstPageId && reordered.pages.length === beforeReorder.pages.length,
+      `末页 ${reordered.pages.at(-1)?.id?.slice(0, 8)}`
+    )
+    const followed = await waitFor(
+      '视图跟随被拖的页',
+      async () =>
+        ((await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`)).includes('第 7')
+          ? true
+          : null),
+      8000
+    ).catch(() => false)
+    record('调整页序后视图跟随被拖的页', followed === true)
+
+    await editorSession.evaluate(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))`
+    )
+    await waitForSaved(editorSession)
+    const restored = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    record(
+      '撤销后页序恢复（拖拽排序走命令队列）',
+      restored.pages[0]?.id === firstPageId && restored.pages.at(-1)?.id === lastPageId
+    )
+
     // 页面内就地编辑描述
     await editorSession.evaluate(`(() => {
       const box = document.querySelector('[data-smoke="preview-element"][data-element-kind="description"]')
@@ -806,7 +887,7 @@ async function runFreeLayoutChecks(editorSession) {
     // 描述框吸附：先拖离照片中心，再拖到中心附近 0.8mm，松手后应与照片中心对齐
     const dragDescription = async (byMm) => {
       const guide = await editorSession.evaluate(`(async () => {
-        const area = document.querySelector('[data-pz-display-area]')
+        const area = document.querySelector('[data-smoke="preview-stage"] [data-pz-display-area]')
         const pxPerMm = area.getBoundingClientRect().width / parseFloat(area.style.width)
         const desc = area.querySelector('[data-smoke="preview-element"][data-element-kind="description"]')
         const photo = area.querySelector('[data-smoke="preview-element"][data-element-kind="photo"]')

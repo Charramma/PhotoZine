@@ -1,0 +1,108 @@
+/*
+ * 页面缩略图栏（像 PDF 阅读器的页面面板）：只放窄缩略图，
+ * 整页按缩略图档宽等比缩到固定像素宽，排版仍由 FreePage 负责。
+ */
+.rail {
+  flex: none;
+  width: var(--pz-page-rail-width);
+  min-height: 0;
+  margin: 0;
+  padding: 2px 4px 8px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.item {
+  position: relative;
+  width: calc(var(--pz-page-w) * var(--pz-rail-zoom));
+}
+
+/* 拖拽落点：不占布局的细线，避免缩略图在拖动时上下抖动 */
+.item[data-drop-before='true']::before,
+.item[data-drop-after='true']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--pz-ui-accent);
+  pointer-events: none;
+}
+
+.item[data-drop-before='true']::before {
+  top: -6px;
+}
+
+.item[data-drop-after='true']::after {
+  bottom: -6px;
+}
+
+.thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--pz-ui-border);
+  border-radius: 4px;
+  background: var(--pz-ui-surface);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color var(--pz-ui-ease), box-shadow var(--pz-ui-ease);
+}
+
+.thumb:hover {
+  border-color: var(--pz-ui-border-strong);
+}
+
+.thumb:focus-visible {
+  outline: none;
+  box-shadow: var(--pz-ui-ring);
+}
+
+.active {
+  border-color: var(--pz-ui-accent);
+  box-shadow: var(--pz-ui-ring);
+}
+
+.number {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 1;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.86);
+  color: var(--pz-ui-muted);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.active .number {
+  background: var(--pz-ui-accent);
+  color: #fff;
+}
+
+/* 缩略图只是画面，不接收指针事件，点击与拖动都交给外层按钮 */
+.frame {
+  display: block;
+  width: calc(var(--pz-page-w) * var(--pz-rail-zoom));
+  height: calc(var(--pz-page-h) * var(--pz-rail-zoom));
+  overflow: hidden;
+  background: var(--pz-ui-surface);
+  pointer-events: none;
+}
+
+.scaled {
+  display: block;
+  transform: scale(var(--pz-rail-zoom));
+  transform-origin: top left;
+  user-select: none;
+}

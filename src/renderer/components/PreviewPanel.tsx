@@ -32,6 +32,7 @@ import {
   runAddPage,
   runMoveElement,
   runMovePage,
+  runMovePageTo,
   runPlacePhoto,
   runRemoveElement,
   runRemovePage,
@@ -45,6 +46,7 @@ import { useProjectSession } from '../store/projectSession'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ExportDialog } from './ExportDialog'
 import { PageTextEditor, type PageTextEditorHandle, type TextFormatCommand } from './PageTextEditor'
+import { PageRail } from './PageRail'
 import styles from './PreviewPanel.module.css'
 
 /**
@@ -206,6 +208,7 @@ export function PreviewPanel() {
   )
   const pages = document?.pages ?? []
   const pageCount = pages.length
+  const railVisible = pageCount > 0
   const pageIndex = pageCount === 0 ? 0 : Math.min(requestedIndex, pageCount - 1)
   const page = pages[pageIndex]
   const pageId = page?.id
@@ -254,7 +257,8 @@ export function PreviewPanel() {
 
   useEffect(() => {
     fitToWindow()
-  }, [fitToWindow])
+    // 缩略图栏出现/消失会改变画布可用宽度，需要重新适配一次；后续加页不打断用户缩放
+  }, [fitToWindow, railVisible])
 
   const gotoPage = useCallback(
     (next: number) => {
@@ -478,6 +482,16 @@ export function PreviewPanel() {
       setNotice(delta < 0 ? '本页已上移，可 Ctrl+Z 撤销' : '本页已下移，可 Ctrl+Z 撤销')
     },
     [page, pageCount, pageIndex]
+  )
+
+  /** 缩略图拖拽排序：文档里的 pages 数组就是唯一顺序真值，视图跟着被拖的页走 */
+  const reorderPage = useCallback(
+    (pageId: string, targetIndex: number) => {
+      if (!runMovePageTo(pageId, targetIndex)) return
+      setRequestedIndex(clamp(targetIndex, 0, Math.max(pageCount - 1, 0)))
+      setNotice('页面顺序已调整，可 Ctrl+Z 撤销')
+    },
+    [pageCount]
   )
 
   const removeCurrentPage = useCallback(() => {
@@ -798,46 +812,59 @@ export function PreviewPanel() {
         </p>
       )}
 
-      <div
-        className={styles.stage}
-        ref={stageRef}
-        onPointerDown={clearWorkspaceSelection}
-        onDragOver={(event) => {
-          if (writable) event.preventDefault()
-        }}
-        onDrop={handleDrop}
-        data-smoke="preview-stage"
-      >
-        {session === null ? (
-          <p className={styles.hint}>先打开项目文件夹</p>
-        ) : document === undefined ? (
-          <p className={styles.hint}>正在读取项目</p>
-        ) : pageCount === 0 ? (
-          <div className={styles.hint}>
-            <p>还没有页面。</p>
-            <p>点上方「新增页面」，再把左边的照片拖进来开始排版。</p>
-          </div>
-        ) : page === undefined ? (
-          <p className={styles.hint}>这一页不存在，可能刚被删除，请翻页</p>
-        ) : (
-          <div
-            className={styles.scaler}
-            style={frameStyle}
-            data-smoke="preview-page"
-          >
-            <div className={styles.scaled}>
-              <FreePage
-                document={document}
-                page={page}
-                pageNumber={pageIndex + 1}
-                imageDir={DERIVED_TIERS.preview}
-                imageVersion={imageVersion}
-                hiddenElementIds={editingElementId === null ? undefined : new Set([editingElementId])}
-                overlay={overlay}
-              />
-            </div>
-          </div>
+      <div className={styles.workspace}>
+        {railVisible && document !== undefined && (
+          <PageRail
+            document={document}
+            pageIndex={pageIndex}
+            imageVersion={imageVersion}
+            writable={writable}
+            onSelect={gotoPage}
+            onReorder={reorderPage}
+          />
         )}
+
+        <div
+          className={styles.stage}
+          ref={stageRef}
+          onPointerDown={clearWorkspaceSelection}
+          onDragOver={(event) => {
+            if (writable) event.preventDefault()
+          }}
+          onDrop={handleDrop}
+          data-smoke="preview-stage"
+        >
+          {session === null ? (
+            <p className={styles.hint}>先打开项目文件夹</p>
+          ) : document === undefined ? (
+            <p className={styles.hint}>正在读取项目</p>
+          ) : pageCount === 0 ? (
+            <div className={styles.hint}>
+              <p>还没有页面。</p>
+              <p>点上方「新增页面」，再把左边的照片拖进来开始排版。</p>
+            </div>
+          ) : page === undefined ? (
+            <p className={styles.hint}>这一页不存在，可能刚被删除，请翻页</p>
+          ) : (
+            <div
+              className={styles.scaler}
+              style={frameStyle}
+              data-smoke="preview-page"
+            >
+              <div className={styles.scaled}>
+                <FreePage
+                  document={document}
+                  page={page}
+                  pageNumber={pageIndex + 1}
+                  imageDir={DERIVED_TIERS.preview}
+                  imageVersion={imageVersion}
+                  hiddenElementIds={editingElementId === null ? undefined : new Set([editingElementId])}
+                  overlay={overlay}
+                />
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className={styles.footer}>

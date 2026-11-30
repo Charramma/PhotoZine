@@ -13,7 +13,7 @@ import {
 } from '@shared/domain/project/freeLayout'
 import { setDescriptionInDocument } from '@shared/domain/project/description'
 import { setProjectInfo, toggleStarred, type ProjectInfoPatch } from '@shared/domain/project/info'
-import { movePage, removePage } from '@shared/domain/project/pages'
+import { movePage, movePageTo, removePage } from '@shared/domain/project/pages'
 import { removePhotosFromDocument } from '@shared/domain/project/removePhotos'
 import { renamePhoto } from '@shared/domain/project/renamePhoto'
 import { setExportSettings } from '@shared/domain/project/settings'
@@ -97,6 +97,13 @@ export function runRemovePage(pageId: string): boolean {
 export function runMovePage(pageId: string, delta: -1 | 1): boolean {
   return applyDocumentCommand((document) => movePage(document, pageId, delta), {
     label: delta < 0 ? '上移页面' : '下移页面'
+  })
+}
+
+/** 拖拽缩略图调整页序：目标是移动后的下标（0 起） */
+export function runMovePageTo(pageId: string, targetIndex: number): boolean {
+  return applyDocumentCommand((document) => movePageTo(document, pageId, targetIndex), {
+    label: '调整页序'
   })
 }
 
