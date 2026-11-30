@@ -156,9 +156,11 @@ export function PreviewPanel() {
     }
     const requestId = crypto.randomUUID()
     let active = true
+    // 同 PhotoList：完成之后到达的进度事件必须忽略，否则进度条会停在半途
+    let settled = false
     const stop = onDerivedProgress((progress) => {
       if (progress.tier !== 'preview') return
-      if (active && progress.requestId === requestId) {
+      if (active && !settled && progress.requestId === requestId) {
         setPreviewStatus({ kind: 'working', total: progress.total, done: progress.done })
       }
     })
@@ -170,6 +172,8 @@ export function PreviewPanel() {
     })
       .then((result) => {
         if (!active) return
+        settled = true
+        stop()
         if (result.kind === 'done') {
           setPreviewStatus({ kind: 'ready', failures: result.failures.length })
           if (result.failures.length > 0) {
@@ -183,7 +187,10 @@ export function PreviewPanel() {
         }
       })
       .catch((error: unknown) => {
-        if (active) setPreviewStatus({ kind: 'error', reason: userReason(error) })
+        if (!active) return
+        settled = true
+        stop()
+        setPreviewStatus({ kind: 'error', reason: userReason(error) })
       })
     return () => {
       active = false

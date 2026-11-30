@@ -104,9 +104,13 @@ export function PhotoList() {
     if (root === undefined || !writable || photosKey === '') return
     const requestId = crypto.randomUUID()
     let active = true
+    // 进度事件可能晚于请求完成到达（首帧立即可见 + 跨进程投递顺序），结束后必须忽略，
+    // 否则会把已经收口的进度条重新点亮并永远停在中途（T4-CACHE）。
+    let settled = false
     const stop = onDerivedProgress((progress) => {
       if (progress.tier !== 'thumb' || progress.requestId !== requestId) return
-      if (active) setThumbProgress({ done: progress.done, total: progress.total })
+      if (!active || settled) return
+      setThumbProgress({ done: progress.done, total: progress.total })
     })
     setThumbProgress({ done: 0, total: photosRef.current.length })
     void ensureThumbnails({
@@ -116,6 +120,8 @@ export function PhotoList() {
     })
       .then((result) => {
         if (!active) return
+        settled = true
+        stop()
         setThumbProgress(null)
         if (result.kind === 'done') {
           // 首轮取图可能已经 404，递增版本让 `<img>` 重新请求
@@ -127,6 +133,8 @@ export function PhotoList() {
       })
       .catch((error: unknown) => {
         if (!active) return
+        settled = true
+        stop()
         setThumbProgress(null)
         setNotice(`缩略图补齐失败：${userReason(error)}`)
       })

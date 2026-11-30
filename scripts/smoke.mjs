@@ -177,6 +177,19 @@ async function runImportChecks(editorSession) {
     )
     await waitForSaved(editorSession)
 
+    // 进度事件可能晚于请求完成到达；结束后必须忽略，否则"正在补齐…"会永远停在中途
+    const derivedSettled = await waitFor(
+      '派生图补齐状态收口',
+      async () => {
+        const busy = await editorSession.evaluate(
+          `(() => { const text = document.body.innerText; return [text.includes('正在补齐缩略图'), text.includes('正在准备预览图')] })()`
+        )
+        return busy[0] || busy[1] ? null : true
+      },
+      20000
+    ).catch(() => false)
+    record('派生图补齐完成后进度文案消失（迟到进度不覆盖完成态）', derivedSettled === true)
+
     // FR-PHOTO-04：详情面板改名 —— 文档、列表与 photos/ 三处同时改名，Ctrl+Z 后磁盘也改回来
     await editorSession.evaluate(
       `document.querySelector('[data-photo-index="0"]').querySelector('[data-smoke="photo-pick"]').click()`
