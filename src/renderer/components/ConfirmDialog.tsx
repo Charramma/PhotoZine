@@ -16,8 +16,9 @@ interface ConfirmDialogProps {
  * 危险操作前的确认门槛：用原生 `<dialog>` + `showModal()`，
  * Esc 关闭、焦点圈定、模态阻断都由浏览器提供，不再引一层弹窗库。
  *
- * 对外的约定是"受控"的：`open` 由调用方持有，组件只在 `open` 变假时收尾关闭，
- * 用户按键（确认/取消/Esc）才回调，避免程序性关闭被当成用户选择。
+ * 对外的约定是"受控"的：`open` 由调用方持有，选择由按钮回调直接上报，
+ * 关闭统一走 `open` 变假后的 `close()`。不借 `close` 事件反推用户意图 ——
+ * 事件是排队触发的，程序性关闭与用户选择混在一起会丢回调。
  */
 export function ConfirmDialog({
   open,
@@ -29,15 +30,11 @@ export function ConfirmDialog({
   onCancel
 }: ConfirmDialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
-  const escaped = useRef(false)
 
   useEffect(() => {
     const element = ref.current
     if (element === null) return
-    if (open && !element.open) {
-      element.returnValue = ''
-      element.showModal()
-    }
+    if (open && !element.open) element.showModal()
     if (!open && element.open) element.close()
   }, [open])
 
@@ -45,28 +42,22 @@ export function ConfirmDialog({
     <dialog
       ref={ref}
       className={styles.dialog}
-      onCancel={() => {
-        escaped.current = true
-      }}
-      onClose={() => {
-        if (escaped.current) {
-          escaped.current = false
-          onCancel()
-          return
-        }
-        if (ref.current?.returnValue === 'confirm') onConfirm()
+      onCancel={(event) => {
+        // Esc 由浏览器触发 cancel；交给调用方收起，关闭动作仍只走 open → close()
+        event.preventDefault()
+        onCancel()
       }}
     >
       <h2 className={styles.title}>{title}</h2>
       <div className={styles.body}>{description}</div>
-      <form method="dialog" className={styles.actions}>
-        <button type="submit" value="cancel" data-smoke="confirm-cancel">
+      <div className={styles.actions}>
+        <button type="button" onClick={onCancel} data-smoke="confirm-cancel">
           {cancelLabel}
         </button>
-        <button type="submit" value="confirm" className={styles.primary} data-smoke="confirm-ok">
+        <button type="button" className={styles.primary} onClick={onConfirm} data-smoke="confirm-ok">
           {confirmLabel}
         </button>
-      </form>
+      </div>
     </dialog>
   )
 }

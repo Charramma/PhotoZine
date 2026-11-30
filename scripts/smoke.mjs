@@ -292,16 +292,31 @@ async function waitForSaved(editorSession) {
   )
 }
 
-/** 点确认前让 showModal 的焦点与关闭回调先落定：紧接着点会在个别机器上丢一次 */
-/** 确认对话框：`close('confirm')` 与点「确认」走同一条 `onClose → onConfirm` 回调 */
+/** 确认对话框：用真实鼠标点击「确认」，与用户操作同一条 `form method="dialog" → onClose → onConfirm` 回调 */
 async function confirmOpenDialog(editorSession) {
-  // showModal 的焦点与关闭回调需要先落定；close 事件是排队触发的，关闭后再让出一个任务周期
+  // showModal 的焦点与关闭回调需要先落定，过早点击会丢一次
   await sleep(200)
-  await editorSession.evaluate(`(() => {
+  const at = await editorSession.evaluate(`(() => {
     const button = document.querySelector('dialog[open] [data-smoke="confirm-ok"]')
-    button?.closest('dialog')?.close('confirm')
+    if (button === null) throw new Error('确认框没有打开')
+    const rect = button.getBoundingClientRect()
+    return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }
   })()`)
-  await sleep(200)
+  await editorSession.send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    x: at.x,
+    y: at.y,
+    button: 'left',
+    clickCount: 1
+  })
+  await editorSession.send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    x: at.x,
+    y: at.y,
+    button: 'left',
+    clickCount: 1
+  })
+  await sleep(300)
 }
 
 /**
