@@ -93,8 +93,10 @@ export function registerKeyBindings(bindings: readonly KeyBinding[]): () => void
     const target = event.target instanceof HTMLElement ? event.target : null
     for (const binding of bindings) {
       if (!matchKeys(event, binding.keys)) continue
-      if (binding.allowInTextEntry !== true && isTextEntry(target)) return
-      if (binding.enabled !== undefined && !binding.enabled()) return
+      // 同一组按键可能有多条按状态二选一的绑定（如 Delete 先删元素、没选中元素时删照片），
+      // 当前状态不适用时让位给下一条，而不是整组吞掉
+      if (binding.allowInTextEntry !== true && isTextEntry(target)) continue
+      if (binding.enabled !== undefined && !binding.enabled()) continue
       event.preventDefault()
       binding.run(event)
       return

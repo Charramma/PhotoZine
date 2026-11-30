@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react'
 import styles from './magazine.module.css'
 import type { FocusPoint } from './types'
-import type { RectMm } from '@shared/domain/template/schema'
+import type { RectMm } from '@shared/domain/project/schema'
 
 export interface MagazineSlotProps {
   rect: RectMm

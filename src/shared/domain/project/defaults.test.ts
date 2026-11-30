@@ -18,8 +18,14 @@ describe('createEmptyDocument', () => {
     expect(parsed.meta.id).toBe('8f14e45f-ceea-4a67-9c1e-2f0f3f0e8a01')
     expect(parsed.meta.name).toBe('海边 夏天')
     expect(parsed.meta.createdAt).toBe('2026-11-29T02:00:00.000Z')
-    expect(parsed.layout.templateId).toBe(DEFAULT_PROJECT.templateId)
-    expect(parsed.layout.pageSize).toBe(DEFAULT_PROJECT.pageSize)
+    expect(parsed.layout.orientation).toBe(DEFAULT_PROJECT.orientation)
+    expect(parsed.layout.marginsMm).toEqual({
+      top: DEFAULT_PROJECT.marginsMm,
+      right: DEFAULT_PROJECT.marginsMm,
+      bottom: DEFAULT_PROJECT.marginsMm,
+      left: DEFAULT_PROJECT.marginsMm
+    })
+    expect(parsed.layout.showPageNumbers).toBe(true)
     expect(parsed.photos).toHaveLength(0)
     expect(parsed.pages).toHaveLength(0)
   })

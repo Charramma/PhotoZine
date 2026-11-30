@@ -1,3 +1,4 @@
+import { DEFAULT_PROJECT } from '../constants'
 import { PROJECT_SCHEMA_VERSION } from './schema'
 import type { Issue } from './invariants'
 
@@ -14,8 +15,40 @@ export interface Migration {
   readonly apply: (document: Record<string, unknown>) => Record<string, unknown>
 }
 
-/** v1 是当前版本，尚无历史版本需要迁移；新增版本时在此按序追加并补夹具测试 */
-export const projectMigrations: readonly Migration[] = []
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/**
+ * v1 的页面由模板槽位生成，取消模板后无法无损换算为自由坐标：
+ * 按产品决策清空页面、保留照片与描述，方向从旧的 `pageSize` 继承，并补上默认边距。
+ */
+function migrateV1ToV2(document: Record<string, unknown>): Record<string, unknown> {
+  const layout = isRecord(document['layout']) ? document['layout'] : {}
+  const orientation = layout['pageSize'] === 'A4-landscape' ? 'landscape' : DEFAULT_PROJECT.orientation
+  const margin = DEFAULT_PROJECT.marginsMm
+
+  const meta = isRecord(document['meta']) ? { ...document['meta'] } : {}
+  delete meta['coverPhotoId']
+
+  const exportSettings = isRecord(document['export']) ? document['export'] : {}
+  const quality = typeof exportSettings['quality'] === 'string' ? exportSettings['quality'] : 'dpi300'
+
+  return {
+    ...document,
+    meta,
+    layout: {
+      orientation,
+      marginsMm: { top: margin, right: margin, bottom: margin, left: margin },
+      showPageNumbers: typeof layout['showPageNumbers'] === 'boolean' ? layout['showPageNumbers'] : true
+    },
+    export: { quality },
+    pages: []
+  }
+}
+
+export const projectMigrations: readonly Migration[] = [
+  { from: 1, to: 2, label: '取消模板，改为 A4 自由版面', apply: migrateV1ToV2 }
+]
 
 export type MigrationOutcome =
   | { kind: 'current'; document: Record<string, unknown> }
@@ -31,7 +64,7 @@ export function migrateProject(raw: unknown, migrations: readonly Migration[]): 
 
   const document: Record<string, unknown> = raw as Record<string, unknown>
   const declared: unknown = document['schemaVersion']
-  // 0 是合法的历史起点（迁移链未覆盖它时报"不支持的版本"），缺失/非整数/负数才是损坏
+  // 0 是合法的历史起点（迁移链未覆盖它时报“不支持的版本”），缺失/非整数/负数才是损坏
   if (typeof declared !== 'number' || !Number.isInteger(declared) || declared < 0) {
     return { kind: 'invalid', message: '缺少 schemaVersion 或其不是非负整数（I-01）' }
   }

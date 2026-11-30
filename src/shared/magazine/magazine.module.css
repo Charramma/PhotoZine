@@ -20,6 +20,12 @@
   overflow: hidden;
 }
 
+/* 显示区：页面减去四边距后的唯一内容区；元素坐标都相对它 */
+.displayArea {
+  position: absolute;
+  overflow: hidden;
+}
+
 .slotImage {
   display: block;
   width: 100%;

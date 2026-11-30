@@ -90,12 +90,12 @@ export const PROJECT_NAME_MAX_LENGTH = 60
 export const PHOTO_NAME_MAX_LENGTH = 80
 
 /**
- * 新建项目的默认值（FR-PROJ-01）：空文档从哪份模板、哪个尺寸开始。
- * 模板 id 只在这里出现一次，新建流程与脚本夹具都从同一处取口径（测试夹具是独立文件，由校验器兜底）。
+ * 新建项目的默认版面（FR-PROJ-01）：A4 纵向、四边 15mm、显示页码。
+ * 这些值同时是“显示区”与元素初始尺寸的唯一口径，界面不另写一份。
  */
 export const DEFAULT_PROJECT = {
-  templateId: 'editorial-white',
-  pageSize: 'A4-portrait'
+  orientation: 'portrait',
+  marginsMm: 15
 } as const
 
 /** 新建项目的父目录预检（FR-PROJ-01）：剩余空间下限与同名建议的最大尝试次数 */
@@ -114,30 +114,33 @@ export const DESCRIPTION_MAX_CHARS = 2000
 export const DESCRIPTION_WARN_CHARS = 1800
 
 /**
- * 排版度量（总体设计稿 §4.2 按字计、§4.4 容量公式）的唯一数值来源。
- * `cjkWeight` / `latinWeight`：一个"字"的折算权重，用于文字分档与容量比较；
- * `packingFactor`：容量公式的松紧系数，给断行、标点挤压和行首行尾禁则留出余量；
- * `capacityCheckFactor`：模板自检上限，声明的 `capacity` 超过公式值乘它就拒绝加载模板。
+ * 自由版面的默认尺寸（FR-LAYOUT-01）：照片拖入时按显示区宽度比例给初始大小，
+ * 描述紧贴照片下方；字号上下限与行高是版面的唯一数值来源，界面滑块不另写。
  */
-export const TEXT_METRICS = {
-  cjkWeight: 1,
-  latinWeight: 0.55,
-  packingFactor: 0.92,
-  capacityCheckFactor: 0.95
+export const PAGE_ELEMENTS = {
+  photoWidthRatio: 0.6,
+  photoMaxHeightRatio: 0.8,
+  photoMinWidthMm: 30,
+  descriptionGapMm: 4,
+  descriptionWidthRatio: 1,
+  fontSizePt: 9,
+  minFontSizePt: 6,
+  maxFontSizePt: 36,
+  lineHeight: 1.6,
+  minTextHeightMm: 6
 } as const
 
-/**
- * 文字溢出降级链的实现数值（总体设计稿 §4.3）。
- * `shrinkStepMm`：逐级缩字号的步长；`minSizeMm`：模板未声明下限时的正文最小字号。
- * 策略与用户可见行为由 `FR-LAYOUT-06` 承载，这里只有实现口径。
- */
-export const TEXT_OVERFLOW = { shrinkStepMm: 0.5, minSizeMm: 3.0 } as const
+/** 边距范围（FR-LAYOUT-01）：0 会让内容贴边，60 已是 A4 短边的近三分之一 */
+export const PAGE_MARGINS = { minMm: 0, maxMm: 60 } as const
+
+/** 页码：画在页脚内侧，字号与距底边的距离固定，不进用户可控设置（FR-LAYOUT-05） */
+export const PAGE_NUMBER = { fontSizePt: 9, bottomOffsetMm: 6 } as const
 
 /**
  * 版面字体白名单（AGENTS.md §3.9、总体设计稿 §4.5）：**内置**且**可嵌入可再分发**的家族名。
  * 家族名刻意与源字体不同名：子集化是对源字体的修改，OFL 的保留字体名不得沿用到修改版；
  * 且不同名可确保本机装了同款字体时也不会被系统字体静默替换，缺字只能显式回落。
- * 新增家族必须同时补上随包资产与许可证，模板 schema 直接以本表为枚举。
+ * 新增家族必须同时补上随包资产与许可证。
  */
 export const LAYOUT_FONT_FAMILIES = ['PZ Serif'] as const
 export type LayoutFontFamily = (typeof LAYOUT_FONT_FAMILIES)[number]
@@ -155,7 +158,7 @@ export const LAYOUT_FONT_EMBED_NAMES = ['NotoSerifSC-Regular', 'NotoSerifSC-Bold
  * 主进程侧的绝对路径由 `src/main/appResources` 拼接，两处都从这里派生（SSOT）。
  */
 export const APP_RESOURCES_DIR = 'resources'
-export const APP_ASSET_DIRS = { templates: 'templates', fonts: 'fonts' } as const
+export const APP_ASSET_DIRS = { fonts: 'fonts' } as const
 
 /** 空槽位的默认裁切视点，版面居中（D-10） */
 export const DEFAULT_FOCUS = 0.5
@@ -299,6 +302,11 @@ export const EDITOR_PREVIEW = {
   fitPaddingPx: 32
 } as const
 
+/** A4 的两种朝向：项目级唯一设置，所有页面共用（FR-LAYOUT-01） */
+export const PAGE_ORIENTATIONS = ['portrait', 'landscape'] as const
+export type PageOrientation = (typeof PAGE_ORIENTATIONS)[number]
+
+/** 迁移与旧常量仍按尺寸键识别；自由版面只存朝向，页面几何由 `pageFrame` 派生 */
 export const PAGE_SIZE_KEYS = ['A4-portrait', 'A4-landscape'] as const
 export type PageSizeKey = (typeof PAGE_SIZE_KEYS)[number]
 

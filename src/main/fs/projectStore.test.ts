@@ -4,16 +4,12 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { PROJECT_DIRS, PROJECT_FILES, PROJECT_SKELETON_DIRS } from '@shared/domain/constants'
 import { makeDocument, makeDocumentJson, PHOTO_IDS } from '@shared/domain/project/__fixtures__/document'
-import type { PatternLookupForTemplate } from '@shared/domain/project/invariants'
 import { projectDocumentSchema, type ProjectDocument } from '@shared/domain/project/schema'
 import type { LockOwner } from './projectLock'
 import { projectPath } from './projectPath'
 import { closeProject, openProject, saveProject, type OpenedProject } from './projectStore'
 
 /** 真实磁盘目录 + 真实文件，不使用内存桩（AGENTS.md §2.2） */
-
-/** 无任何版式声明：所有 patternId 都算未知，只触发 I-08 告警 */
-const noPatterns: PatternLookupForTemplate = () => () => undefined
 
 const created: string[] = []
 
@@ -40,7 +36,7 @@ async function makeProjectRoot(document: ProjectDocument = makeDocument()): Prom
 }
 
 async function openOk(root: string): Promise<OpenedProject> {
-  const outcome = await openProject(root, noPatterns)
+  const outcome = await openProject(root)
   if (outcome.kind !== 'opened') {
     const detail = outcome.kind === 'corrupt' ? JSON.stringify(outcome.errors) : ''
     throw new Error(`打开项目失败：${outcome.kind} ${detail}`)
@@ -88,14 +84,14 @@ describe('打开项目', () => {
   it('目录里没有 project.json 时判为"不是项目"，不创建任何文件', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'pz-empty-'))
     created.push(root)
-    expect(await openProject(root, noPatterns)).toEqual({ kind: 'not-a-project' })
+    expect(await openProject(root)).toEqual({ kind: 'not-a-project' })
     expect(await exists(lockPath(root))).toBe(false)
   })
 
   it('同一进程重复打开同一目录直接拒绝，不产生第二份会话', async () => {
     const root = await makeProjectRoot()
     await openOk(root)
-    expect(await openProject(path.join(root, '.'), noPatterns)).toEqual({ kind: 'already-open' })
+    expect(await openProject(path.join(root, '.'))).toEqual({ kind: 'already-open' })
   })
 
   it('I-06：原图文件缺失只标记，不阻断打开', async () => {
@@ -113,14 +109,27 @@ describe('打开项目', () => {
 
   it('自动修复项只上报，打开过程绝不写盘', async () => {
     const broken = makeDocument({
-      meta: { ...makeDocument().meta, coverPhotoId: '99999999-9999-4999-8999-999999999999' }
+      pages: [
+        {
+          id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          elements: [
+            {
+              id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+              kind: 'photo',
+              photoId: PHOTO_IDS[0],
+              rect: { x: 9999, y: 9999, w: 200, h: 10 }
+            }
+          ]
+        }
+      ]
     })
     const root = await makeProjectRoot(broken)
     const before = await readText(dataPath(root))
 
     const project = await openOk(root)
-    expect(project.document.meta.coverPhotoId).toBeNull()
-    expect(project.fixes.some((fix) => fix.message.includes('I-05'))).toBe(true)
+    const rect = project.document.pages[0]?.elements[0]?.rect
+    expect(rect?.x).toBeLessThan(9999)
+    expect(project.fixes.some((fix) => fix.message.includes('I-09'))).toBe(true)
     expect(await readText(dataPath(root))).toBe(before)
   })
 
@@ -138,7 +147,7 @@ describe('打开项目', () => {
     const newer = { ...makeDocument(), schemaVersion: 9 }
     await writeText(dataPath(root), JSON.stringify(newer, null, 2))
 
-    const outcome = await openProject(root, noPatterns)
+    const outcome = await openProject(root)
     expect(outcome.kind).toBe('newer-version')
     if (outcome.kind !== 'newer-version') return
     expect(outcome.version).toBe(9)
@@ -187,7 +196,7 @@ describe('打开项目', () => {
     await writeText(dataPath(root), corrupt)
     await writeText(backupPath(root), corruptBackup)
 
-    const outcome = await openProject(root, noPatterns)
+    const outcome = await openProject(root)
     expect(outcome.kind).toBe('corrupt')
     expect(await readText(dataPath(root))).toBe(corrupt)
     expect(await readText(backupPath(root))).toBe(corruptBackup)

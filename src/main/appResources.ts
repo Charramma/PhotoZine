@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { APP_ASSET_DIRS, APP_RESOURCES_DIR } from '@shared/domain/constants'
+import { APP_RESOURCES_DIR } from '@shared/domain/constants'
 
 /**
  * 应用自带资源的绝对路径根。`__dirname` 是 `out/main`，向上两级即应用根：
@@ -11,6 +11,3 @@ import { APP_ASSET_DIRS, APP_RESOURCES_DIR } from '@shared/domain/constants'
  * 走 `src/shared/fs/pzfileUrl.ts`，两侧的路径段都从 `constants.ts` 派生，不分叉。
  */
 export const APP_RESOURCES_ROOT = path.join(__dirname, '..', '..', APP_RESOURCES_DIR)
-
-/** 模板 JSON 的目录：随包只读发布，应用不写它（D-08） */
-export const TEMPLATES_DIR = path.join(APP_RESOURCES_ROOT, APP_ASSET_DIRS.templates)

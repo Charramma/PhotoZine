@@ -548,325 +548,15 @@ async function runOrderChecks(editorSession) {
 }
 
 /**
- * T5 的真实环境验收（需求文档 FR-DESC-01，总体设计稿 D-07、§4.4）：
- * 描述编辑器作用在真实照片与真实磁盘上，按键、工具条、粘贴、超限都走浏览器的编辑通路，
- * 断言只认**落盘后的契约结构**与编辑现场的复原结果，不看观感（AGENTS.md §7.4）。
- */
-
-/** 编辑现场的可断言部分：文本、字数行、提示语、越界样式的痕迹与段落对齐 */
-async function descState(editorSession) {
-  return editorSession.evaluate(
-    `(() => {
-      const el = document.querySelector('[data-smoke="desc-editor"]')
-      if (el === null) return null
-      const paragraphs = [...el.children]
-      return {
-        text: el.innerText.replace(/\\n+$/, ''),
-        count: document.querySelector('[data-smoke="desc-count"]')?.textContent ?? '',
-        notice: document.querySelector('[data-smoke="desc-notice"]')?.textContent ?? '',
-        target: document.querySelector('[data-smoke="desc-target"]')?.textContent ?? '',
-        links: el.querySelectorAll('a').length,
-        underlines: el.querySelectorAll('u').length,
-        colors: paragraphs.concat([...el.querySelectorAll('*')]).filter((node) => /color/i.test(node.getAttribute('style') ?? '')).length,
-        aligns: paragraphs.map((node) => getComputedStyle(node).textAlign)
-      }
-    })()`
-  )
-}
-
-/**
- * 驱动一次真实编辑：焦点给到编辑区，光标与选区用 DOM Range 摆好，
- * 内容改动一律用浏览器自己的编辑命令（`insertText` / `bold` / `insertParagraph`…），
- * 因此 `beforeinput` → `input` → 解析 → 命令入口这条链与用户按键完全同路径。
- */
-async function editInEditor(editorSession, body) {
-  await editorSession.evaluate(
-    `(() => {
-      const el = document.querySelector('[data-smoke="desc-editor"]')
-      if (el === null) throw new Error('描述编辑器没有挂载')
-      el.focus()
-      const set = (range) => {
-        const selection = window.getSelection()
-        selection.removeAllRanges()
-        selection.addRange(range)
-      }
-      const toEnd = () => {
-        const range = document.createRange()
-        range.selectNodeContents(el)
-        range.collapse(false)
-        set(range)
-      }
-      const select = (node, from, to) => {
-        const range = document.createRange()
-        range.setStart(node, from)
-        range.setEnd(node, to)
-        set(range)
-      }
-      // 按字选区必须落在文本节点上：浏览器加粗后段落里可能是标记元素，元素上的偏移是子节点序号
-      const textNode = (root) => document.createTreeWalker(root, NodeFilter.SHOW_TEXT).nextNode()
-      ${body}
-    })()`
-  )
-  await sleep(80)
-}
-
-/**
- * 真按键：经 CDP `Input.dispatchKeyEvent` 打进渲染进程，与用户键盘同一条路。
- * 输入闸门的断言（超上限、能力集之外的样式）必须走这里 —— `execCommand` 不派发 `beforeinput`，
- * 拿它测闸门只会测到假阴性；能用 `execCommand` 测的都是"改动本身"，不是"该不该拦"。
- */
-async function pressKey(editorSession, key, { code, vk, text, modifiers = 0 }) {
-  const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers }
-  await editorSession.send('Input.dispatchKeyEvent', text === undefined ? { ...base, type: 'keyDown' } : { ...base, type: 'keyDown', text })
-  await editorSession.send('Input.dispatchKeyEvent', { ...base, type: 'keyUp' })
-  await sleep(80)
-}
-
-async function waitForNotice(editorSession, keyword) {
-  return waitFor(
-    `描述编辑器给出"${keyword}"的提示`,
-    async () => {
-      const text = (await descState(editorSession))?.notice ?? ''
-      return text.includes(keyword) ? text : null
-    },
-    8000
-  )
-}
-
-async function runDescriptionChecks(editorSession) {
-  const workspace = await mkdtemp(path.join(tmpdir(), 'pz-smoke-desc-'))
-  try {
-    const projectRoot = path.join(workspace, '描述项目')
-    const cameraCard = path.join(workspace, '相机卡')
-    await mkdir(projectRoot, { recursive: true })
-    await mkdir(cameraCard, { recursive: true })
-    await writeFile(
-      path.join(projectRoot, 'project.json'),
-      JSON.stringify(emptyProject({ name: '描述项目' }), null, 2),
-      'utf8'
-    )
-    const first = path.join(cameraCard, '海边 日落.jpg')
-    const second = path.join(cameraCard, '山雾 清晨.png')
-    await SHARP({ create: { width: 420, height: 280, channels: 3, background: '#8aa6c8' } }).jpeg({ quality: 80 }).toFile(first)
-    await SHARP({ create: { width: 300, height: 400, channels: 3, background: '#9fc08a' } }).png().toFile(second)
-
-    const opened = await callInEditor(editorSession, 'project:open', { root: projectRoot })
-    const imported = await callInEditor(editorSession, 'photo:import', {
-      requestId: randomUUID(),
-      root: projectRoot,
-      files: [first, second],
-      duplicatePolicy: 'ask',
-      existingHashes: []
-    })
-    await callInEditor(editorSession, 'project:save', {
-      root: projectRoot,
-      document: {
-        ...opened.project.document,
-        // 给两张照片补上拍摄信息，供 FR-DESC-02 的"插入拍摄信息"断言使用（导入的合成图没有 EXIF）
-        photos: imported.photos.map((photo) => ({
-          ...photo,
-          takenAt: '2026-10-01T12:00:00.000Z',
-          camera: 'iPhone 15 Pro'
-        }))
-      }
-    })
-    await callInEditor(editorSession, 'project:close', { root: projectRoot })
-    await callInEditor(editorSession, 'project:open', { root: projectRoot })
-
-    const pickRow = async (index) => {
-      await editorSession.evaluate(
-        `document.querySelector('[data-photo-index="${index}"]').querySelector('[data-smoke="photo-pick"]').click()`
-      )
-      // 等身份行切过去再留一拍：编辑现场的重建是挂载后的副作用，不能抢在它前面读
-      await waitFor(
-        `描述编辑器切到第 ${index + 1} 张`,
-        async () => {
-          const state = await descState(editorSession)
-          return state !== null && state.target.startsWith(`第 ${index + 1} 张`) ? true : null
-        },
-        10000
-      )
-      await sleep(150)
-    }
-    const readDisk = async () => JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
-    const diskBlocks = async () => (await readDisk()).photos[0].description.blocks
-
-    await pickRow(0)
-    const start = await descState(editorSession)
-    record(
-      '选中照片即接管它的描述，空描述显示 0 字并说清在编辑第几张',
-      start.text === '' && start.count === '0 / 2000 字' && start.target.startsWith('第 1 张'),
-      `${start.count} · ${start.target}`
-    )
-
-    await editInEditor(editorSession, `toEnd(); document.execCommand('insertText', false, '海边的清晨')`)
-    await waitForSaved(editorSession)
-    const typed = await diskBlocks()
-    record(
-      '键入的文字经解析落进项目文件，形状就是契约的段落与片段',
-      typed.length === 1 && typed[0].runs.length === 1 && typed[0].runs[0].text === '海边的清晨',
-      JSON.stringify(typed)
-    )
-
-    await editInEditor(editorSession, `select(textNode(el.querySelector('p')), 0, 2); document.execCommand('bold')`)
-    await waitForSaved(editorSession)
-    const bolded = await diskBlocks()
-    record(
-      '选区加粗落成片段的 bold 标记，切在片段边界上不丢字',
-      bolded[0].runs[0]?.text === '海边' &&
-        bolded[0].runs[0]?.bold === true &&
-        bolded[0].runs[1]?.text === '的清晨' &&
-        bolded[0].runs[1]?.bold === undefined,
-      JSON.stringify(bolded[0].runs)
-    )
-
-    await editInEditor(editorSession, `toEnd(); document.querySelector('[data-smoke="desc-justifyCenter"]').click()`)
-    await waitForSaved(editorSession)
-    const centered = await diskBlocks()
-    record('工具条的对齐按钮改的是段落对齐，不是字符标记', centered[0].align === 'center', JSON.stringify(centered[0].align))
-
-    await editInEditor(
-      editorSession,
-      `toEnd(); document.execCommand('insertParagraph'); document.execCommand('insertText', false, '山雾还没散')`
-    )
-    await waitForSaved(editorSession)
-    const twoBlocks = await diskBlocks()
-    record('回车另起一段，段与段在契约里是并列的块', twoBlocks.length === 2, `共 ${twoBlocks.length} 段`)
-
-    await editInEditor(
-      editorSession,
-      `toEnd(); document.execCommand('insertLineBreak'); document.execCommand('insertText', false, '风很大')`
-    )
-    await waitForSaved(editorSession)
-    const broken = await diskBlocks()
-    record(
-      'Shift+回车是段内软换行，只给下一段开头记一笔，不另起一段',
-      broken.length === 2 && broken[1].runs.some((run) => run.breakBefore === true),
-      JSON.stringify(broken[1].runs)
-    )
-
-    await editInEditor(
-      editorSession,
-      `toEnd()
-      const store = new DataTransfer()
-      store.setData('text/html', '<p style="color: #ff0000"><b>红字</b> <a href="https://example.com">链接</a></p><p>另一段</p>')
-      store.setData('text/plain', '红字 链接\\n另一段')
-      el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: store }))`
-    )
-    await waitForSaved(editorSession)
-    const pasted = await descState(editorSession)
-    const pastedBlocks = await diskBlocks()
-    const pastedText = JSON.stringify(pastedBlocks)
-    record(
-      '粘贴只取纯文本并保留段落切分，颜色与链接进不了编辑现场也进不了项目文件',
-      pasted.links === 0 &&
-        pasted.colors === 0 &&
-        pastedText.includes('红字 链接') &&
-        pastedBlocks.some((block) => block.runs.some((run) => run.text === '另一段')) &&
-        !pastedText.includes('example.com'),
-      `${pasted.links} 个链接 / ${pasted.colors} 处颜色 / ${pasted.text.replace(/\n/g, ' ⏎ ')}`
-    )
-
-    await editInEditor(editorSession, `toEnd()`)
-    await pressKey(editorSession, 'x', { code: 'KeyX', vk: 88, text: 'x' })
-    await waitForSaved(editorSession)
-    const keyed = await descState(editorSession)
-    const keyedBlocks = await diskBlocks()
-    const lastRun = keyedBlocks.at(-1).runs.at(-1)
-    record(
-      '真键盘敲一个字也解析入库，输入闸门没有误拦正常打字',
-      lastRun.text === '另一段x' && keyed.notice === '',
-      JSON.stringify(lastRun)
-    )
-
-    const baseline = await descState(editorSession)
-    const baselineDisk = JSON.stringify(await diskBlocks())
-
-    await editInEditor(
-      editorSession,
-      `toEnd()
-      const bulk = new DataTransfer()
-      bulk.setData('text/plain', '一'.repeat(2500))
-      el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: bulk }))`
-    )
-    const overflowNotice = await waitForNotice(editorSession, '超过 2000 字上限')
-    const afterOverflow = await descState(editorSession)
-    record(
-      '超过 2000 字的粘贴整个拦在门外：不写盘、不静默截断，并说清下一步',
-      afterOverflow.text === baseline.text &&
-        afterOverflow.count === baseline.count &&
-        JSON.stringify(await diskBlocks()) === baselineDisk,
-      `${afterOverflow.count} · ${overflowNotice}`
-    )
-
-    await editInEditor(editorSession, `select(textNode(el.querySelector('p')), 0, 2)`)
-    await pressKey(editorSession, 'u', { code: 'KeyU', vk: 85, modifiers: 2 })
-    const underlineNotice = await waitForNotice(editorSession, '进不了项目文件')
-    const afterUnderline = await descState(editorSession)
-    record(
-      'Ctrl+U 这类能力集之外的样式在输入边界就被拒，编辑现场不留存不下的半成品',
-      afterUnderline.underlines === 0 &&
-        afterUnderline.text === baseline.text &&
-        JSON.stringify(await diskBlocks()) === baselineDisk,
-      underlineNotice
-    )
-
-    await pickRow(1)
-    const other = await descState(editorSession)
-
-    // FR-DESC-02：在已有文字后插入"日期 · 相机"，不覆盖原有内容
-    await editInEditor(editorSession, `toEnd(); document.execCommand('insertText', false, '图注')`)
-    await waitForSaved(editorSession)
-    await editorSession.evaluate(`document.querySelector('[data-smoke="desc-insert-shooting"]').click()`)
-    await waitForSaved(editorSession)
-    const insertedBlocks = (await readDisk()).photos[1].description.blocks
-    const insertedText = JSON.stringify(insertedBlocks)
-    record(
-      '插入拍摄信息把时间与相机写进描述且不覆盖已有内容（FR-DESC-02）',
-      insertedText.includes('图注') && insertedText.includes('2026年10月1日 · iPhone 15 Pro'),
-      insertedText
-    )
-
-    await pickRow(0)
-    const back = await descState(editorSession)
-    record(
-      '换照片时编辑现场整份重建，各张的内容互不残留',
-      other.text === '' && other.count === '0 / 2000 字' && back.text === baseline.text,
-      JSON.stringify({ other: other.text, back: back.text })
-    )
-
-    await callInEditor(editorSession, 'project:close', { root: projectRoot })
-    const reopened = await callInEditor(editorSession, 'project:open', { root: projectRoot })
-    await waitFor(
-      '重开后列表渲染完成',
-      async () => (((await editorSession.evaluate(`document.querySelectorAll('[data-photo-index]').length`)) === 2) ? true : null),
-      12000
-    )
-    await pickRow(0)
-    const revived = await descState(editorSession)
-    const diskNow = JSON.stringify(reopened.project.document.photos[0].description.blocks)
-    record(
-      '关闭再重开，描述一字不差地回来，段落对齐在编辑现场复原（T5 出口标准）',
-      revived.text === baseline.text && revived.aligns[0] === 'center' && diskNow === JSON.stringify(await diskBlocks()),
-      `${revived.aligns.join('/')} · ${revived.text.replace(/\n/g, ' ⏎ ')}`
-    )
-
-    await callInEditor(editorSession, 'project:close', { root: projectRoot })
-  } finally {
-    await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined)
-  }
-}
-
-/**
- * T6 的真实环境验收（总体设计稿 §4.1、§4.5，AGENTS.md §3.7）：打印入口以随包模板 + 真实派生图
- * 渲染真实文档，断言页数、mm 几何、内置字体确实加载、取图走 `pzfile` 且打印入口里没有叠加层。
+ * 自由版面的真实环境验收（FR-LAYOUT-01…05、FR-DESC-01、FR-EDIT-01）：
+ * 人工加页、从素材区拖照片进页面、移动、等比缩放、就地写描述、切方向与边距，
+ * 每一步都经真实界面事件进入唯一写入口，并落到真实 `project.json`。
  *
- * 自动排版属 T7，这里把 `pages` 当作**外部改动**写进项目文件再重开：
- * 读的仍是应用的迁移 + 契约 + 不变式通路，渲染的仍是唯一那份版面实现，没有为评审另开一条路。
+ * 打印入口没有界面入口了（开发检查已移除），但仍经同一 IPC 打开，验证"预览与打印同一份版面"。
  */
-async function runLayoutChecks(editorSession) {
-  const workspace = await mkdtemp(path.join(tmpdir(), 'pz-smoke-layout-'))
-  const projectRoot = path.join(workspace, '版面项目')
+async function runFreeLayoutChecks(editorSession) {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'pz-smoke-free-'))
+  const projectRoot = path.join(workspace, '自由版面')
   const cameraCard = path.join(workspace, '相机卡')
   let printSession = null
   try {
@@ -874,16 +564,16 @@ async function runLayoutChecks(editorSession) {
     await mkdir(cameraCard, { recursive: true })
     await writeFile(
       path.join(projectRoot, 'project.json'),
-      JSON.stringify(emptyProject({ name: '编辑留白 · 版面', subtitle: '一页一景' }), null, 2),
+      JSON.stringify(emptyProject({ name: '自由版面', subtitle: '手工排版' }), null, 2),
       'utf8'
     )
 
     const sources = []
-    for (const [index, shape] of SAMPLE_SHAPES.entries()) {
+    for (const [index, shape] of SAMPLE_SHAPES.slice(0, 6).entries()) {
       const file = path.join(cameraCard, shape.file)
       sources.push(file)
       await SHARP({
-        create: { width: shape.width, height: shape.height, channels: 3, background: `hsl(${shape.hue} 45% ${34 + index * 4}%)` }
+        create: { width: shape.width, height: shape.height, channels: 3, background: `hsl(${shape.hue} 45% ${32 + index * 4}%)` }
       })
         .jpeg({ quality: 72 })
         .toFile(file)
@@ -897,81 +587,254 @@ async function runLayoutChecks(editorSession) {
       duplicatePolicy: 'ask',
       existingHashes: []
     })
-    const photoIds = imported.photos.map((photo) => photo.id)
     await callInEditor(editorSession, 'project:save', {
       root: projectRoot,
       document: { ...opened.project.document, photos: imported.photos }
     })
     await callInEditor(editorSession, 'project:close', { root: projectRoot })
 
-    // 版式夹具按"照片在数组里的序号"选图，槽位内容才与模板声明的朝向对得上；
-    // 描述也一并补上，版面里的粗体/斜体才有东西可渲染（导入的照片本身没有描述）
+    // 夹具按新模型直接写 `pages.elements`：读的仍是迁移 + 契约 + 不变式通路
     const disk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
     disk.photos = disk.photos.map((photo, index) => ({ ...photo, description: sampleDescription(index) }))
-    disk.pages = fixturePages(photoIds)
+    disk.pages = fixturePages(disk.photos)
     await writeFile(path.join(projectRoot, 'project.json'), JSON.stringify(disk, null, 2), 'utf8')
 
     const reopened = await callInEditor(editorSession, 'project:open', { root: projectRoot })
-    const pages = reopened.project.document.pages.length
-    record('夹具页序列通过契约与不变式校验', reopened.kind === 'opened' && pages === 6, `打开 ${reopened.kind}，${pages} 页`)
+    const document = reopened.project.document
+    const pageCount = document.pages.length
+    record('自由版面夹具通过契约与不变式校验', reopened.kind === 'opened' && pageCount === 6, `打开 ${reopened.kind}，${pageCount} 页`)
 
-    await editorSession.evaluate(`document.querySelector('[data-smoke="open-print"]').click()`)
-    const target = await waitFor('打印窗口出现', async () => await printTarget())
-    record('编辑器与打印两个窗口同时存在', true, `print windowId=${target.id.slice(0, 8)}`)
+    await waitFor(
+      '预览渲染 6 页并补齐预览档',
+      async () => {
+        const value = await editorSession.evaluate(`(() => {
+          const page = document.querySelector('[data-smoke="preview-page"] .pz-page')
+          const images = [...(page?.querySelectorAll('img') ?? [])]
+          return {
+            counter: document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? '',
+            loaded: images.length > 0 && images.every((img) => img.complete && img.naturalWidth > 0)
+          }
+        })()`)
+        return value.loaded && value.counter.includes('/ 6') ? value : null
+      },
+      30000
+    )
+
+    // 打印入口：同一份文档、同一档派生图，编辑器里没有按钮，直接走 IPC 开窗
+    await callInEditor(editorSession, 'print-window:open', { document, tier: 'preview' })
+    const target = await waitFor('打印窗口出现', async () => await printTarget(), 15000)
     printSession = await connect(target.webSocketDebuggerUrl)
-
     const printState = await waitFor('打印窗口版面与图片就绪', async () => {
       const value = await printSession.evaluate(`document && document.body ? ({
         pages: document.querySelectorAll('.pz-page').length,
         overlays: document.querySelectorAll('.pz-editor-only').length,
-        pageWidthPx: Math.round(parseFloat(getComputedStyle(document.querySelector('.pz-page')).width) * 100) / 100,
-        slotWidthsPx: [...new Set([...document.querySelectorAll('.pz-slot')].map((el) => Math.round(parseFloat(getComputedStyle(el).width) * 100) / 100))].sort((a, b) => a - b),
+        pageWidth: getComputedStyle(document.querySelector('.pz-page')).getPropertyValue('--pz-page-w').trim(),
+        slotWidths: [...new Set([...document.querySelectorAll('.pz-slot')].map((el) => el.style.width))],
         textFont: getComputedStyle(document.querySelector('.pz-text')).fontFamily,
-        textSizePx: Math.round(parseFloat(getComputedStyle(document.querySelector('.pz-text')).fontSize) * 100) / 100,
         serif400: document.fonts.check('4.6mm "PZ Serif"'),
-        serif700: document.fonts.check('11mm "PZ Serif"'),
-        loadedFamilies: [...document.fonts].map((face) => face.family + ' ' + face.weight + ' ' + face.status),
-        images: document.images.length,
         imagesLoaded: [...document.images].length > 0 && [...document.images].every((img) => img.complete && img.naturalWidth > 0),
         imageRoots: [...new Set([...document.images].map((img) => new URL(img.src).hostname))],
         strongCount: document.querySelectorAll('.pz-text strong').length,
         emCount: document.querySelectorAll('.pz-text em').length,
         folioCount: [...document.querySelectorAll('.pz-text')].filter((el) => /^\\d+$/.test(el.textContent.trim())).length
       }) : null`)
-      return value && value.pages === 6 && value.imagesLoaded ? value : null
+      return value && value.pages === pageCount && value.imagesLoaded ? value : null
     })
-
-    record('打印入口按文档渲染 6 个版面页', printState.pages === pages, `实际 ${printState.pages} 页`)
+    record('打印入口按文档渲染全部页面', printState.pages === pageCount, `实际 ${printState.pages} 页`)
     record('打印入口不渲染编辑器叠加层', printState.overlays === 0, `叠加层 ${printState.overlays} 个`)
-    // mm → px 的唯一换算（96dpi）：210mm 页宽与 80/126/166mm 三种槽位宽都要分毫不差，
-    // 换算走样（视口单位、zoom、被继承的 UI 字号）都会在这里露出来
-    const MM = 96 / 25.4
-    record('页宽按 mm 生效（210mm）', Math.abs(printState.pageWidthPx - 210 * MM) < 0.6, `${printState.pageWidthPx}px`)
-    const wantSlots = [80, 126, 166, 210]
-    const slotOk =
-      printState.slotWidthsPx.length === wantSlots.length &&
-      wantSlots.every((mm) => printState.slotWidthsPx.some((px) => Math.abs(px - mm * MM) < 0.6))
-    record('四种槽位宽都按 mm 生效（80/126/166/210mm）', slotOk, printState.slotWidthsPx.join(', '))
-    record(
-      '版面字体是内置的 PZ Serif 而非系统字体',
-      printState.textFont.includes('PZ Serif') && printState.serif400 === true && printState.serif700 === true,
-      `${printState.textFont}；已加载 ${printState.loadedFamilies.join(' / ')}`
-    )
-    record('字号按 mm 生效（正文 4.6mm 的首个文字块）', printState.textSizePx > 10, `${printState.textSizePx}px`)
-    record('经 pzfile 项目根取派生图', printState.imagesLoaded === true && printState.imageRoots.length === 1 && printState.imageRoots[0] === 'project', `${printState.images} 张，根 ${printState.imageRoots.join(',')}`)
-    record('富文本的粗体与斜体进到版面 DOM', printState.strongCount > 0 && printState.emCount > 0, `strong ${printState.strongCount}，em ${printState.emCount}`)
-    record('页码按模板声明渲染且封面不排页码', printState.folioCount === pages - 1, `页码 ${printState.folioCount} 处 / ${pages} 页`)
-
-    const eventLine = await waitFor('打印窗口回执广播回编辑器', async () => {
-      const lines = await editorSession.evaluate(
-        `document ? [...document.querySelectorAll('[data-smoke="events"] li')].map((li) => li.textContent) : []`
+    record('页宽按 mm 生效（A4 纵向 210mm）', printState.pageWidth === '210mm', printState.pageWidth)
+    const expectedWidths = [
+      ...new Set(
+        document.pages.flatMap((page) =>
+          page.elements.filter((element) => element.kind === 'photo').map((element) => `${element.rect.w}mm`)
+        )
       )
-      return lines.find((line) => line.includes(`渲染 ${pages} 页`)) ?? null
-    })
-    record('渲染进程 → 主进程 → 另一窗口的事件链', true, eventLine)
-
-    await editorSession.evaluate(`document.querySelector('[data-smoke="close-print"]').click()`)
+    ]
+    record(
+      '照片宽度按文档的 mm 生效',
+      expectedWidths.length > 0 && expectedWidths.every((width) => printState.slotWidths.includes(width)),
+      `文档 ${expectedWidths.join(', ')} · 渲染 ${printState.slotWidths.join(', ')}`
+    )
+    record(
+      '版面字体是内置的 PZ Serif',
+      printState.textFont.includes('PZ Serif') && printState.serif400 === true,
+      printState.textFont
+    )
+    record(
+      '经 pzfile 项目根取派生图',
+      printState.imageRoots.length === 1 && printState.imageRoots[0] === 'project',
+      printState.imageRoots.join(',')
+    )
+    record('富文本粗体与斜体进到版面 DOM', printState.strongCount > 0 && printState.emCount > 0, `strong ${printState.strongCount}，em ${printState.emCount}`)
+    record('页码画在每一页', printState.folioCount === pageCount, `页码 ${printState.folioCount} 处 / ${pageCount} 页`)
+    await callInEditor(editorSession, 'print-window:close')
     await waitFor('打印窗口关闭', async () => ((await printTarget()) === undefined ? true : null), 10000)
+    printSession.close()
+    printSession = null
+
+    // 新增页面：空白页 + 提示；页数立刻反映在底栏
+    await editorSession.evaluate(`document.querySelector('[data-smoke="preview-add-page"]').click()`)
+    await waitFor(
+      '新增第 7 页',
+      async () =>
+        ((await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`)).includes('/ 7')
+          ? true
+          : null),
+      8000
+    )
+    record('手工新增空白页', true, '6 → 7 页')
+
+    // 从素材区把第一张照片拖进当前页（原生 HTML5 拖拽，与用户操作同一条事件路径）
+    const firstPhoto = document.photos[0]
+    await editorSession.evaluate(`(() => {
+      const stage = document.querySelector('[data-smoke="preview-stage"]')
+      const area = stage.querySelector('[data-pz-display-area]').getBoundingClientRect()
+      const transfer = new DataTransfer()
+      transfer.setData('application/x-photozine-photo', ${JSON.stringify(firstPhoto.id)})
+      const options = { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: area.left + area.width / 2, clientY: area.top + area.height / 3 }
+      document.querySelector('[data-smoke="preview-canvas"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: area.left + 4, clientY: area.top + 4 }))
+      stage.dispatchEvent(new DragEvent('dragover', options))
+      stage.dispatchEvent(new DragEvent('drop', options))
+    })()`)
+    await waitForSaved(editorSession)
+    const afterDrop = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    const dropped = afterDrop.pages.at(-1)
+    record(
+      '拖入照片同时生成照片元素与描述元素',
+      dropped.elements.filter((element) => element.kind === 'photo').length === 1 &&
+        dropped.elements.filter((element) => element.kind === 'description').length === 1,
+      `${dropped.elements.length} 个元素`
+    )
+    record(
+      '照片元素落在显示区内且宽高比等于照片比例',
+      (() => {
+        const element = dropped.elements.find((item) => item.kind === 'photo')
+        const photo = disk.photos.find((item) => item.id === element.photoId)
+        return element.rect.x >= 0 && element.rect.y >= 0 && Math.abs(element.rect.h - element.rect.w / photo.aspect) < 0.2
+      })(),
+      JSON.stringify(dropped.elements.find((item) => item.kind === 'photo')?.rect)
+    )
+
+    // 页面内就地编辑描述
+    await editorSession.evaluate(`(() => {
+      const box = document.querySelector('[data-smoke="preview-element"][data-element-kind="description"]')
+      box.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+    })()`)
+    await waitFor(
+      '就地编辑框出现',
+      async () =>
+        (await editorSession.evaluate(`document.querySelector('[data-smoke="page-text-editor"]') !== null`))
+          ? true
+          : null,
+      8000
+    )
+    await editorSession.evaluate(`(() => {
+      const editor = document.querySelector('[data-smoke="page-text-editor"]')
+      editor.focus()
+      document.execCommand('insertText', false, '冒烟就地描述')
+      editor.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    await waitForSaved(editorSession)
+    const afterText = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    const editedPhotoId = afterText.pages.at(-1).elements.find((element) => element.kind === 'description').photoId
+    const descriptionText = JSON.stringify(afterText.photos.find((photo) => photo.id === editedPhotoId).description)
+    record('描述在页面上就地编辑并落盘', descriptionText.includes('冒烟就地描述'), descriptionText.slice(0, 80))
+
+    // 点空白处收起编辑，再把照片拖到左上方
+    await editorSession.evaluate(`document.querySelector('[data-smoke="preview-canvas"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 4, clientY: 4 }))`)
+    const photoRectBefore = afterText.pages.at(-1).elements.find((element) => element.kind === 'photo').rect
+    await editorSession.evaluate(`(async () => {
+      const box = document.querySelector('[data-smoke="preview-element"][data-element-kind="photo"]')
+      const start = box.getBoundingClientRect()
+      const fire = (node, type, x, y) => node.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: y }))
+      fire(box, 'pointerdown', start.left + start.width / 2, start.top + start.height / 2)
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      fire(window, 'pointermove', start.left + start.width / 2 + 40, start.top + start.height / 2 + 30)
+      fire(window, 'pointerup', start.left + start.width / 2 + 40, start.top + start.height / 2 + 30)
+    })()`)
+    await waitForSaved(editorSession)
+    const afterMove = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    const photoRectAfter = afterMove.pages.at(-1).elements.find((element) => element.kind === 'photo').rect
+    record(
+      '拖动照片改变位置、尺寸不变',
+      photoRectAfter.x !== photoRectBefore.x && photoRectAfter.w === photoRectBefore.w,
+      `${JSON.stringify(photoRectBefore)} → ${JSON.stringify(photoRectAfter)}`
+    )
+
+    // 角手柄等比缩放
+    const widthBefore = photoRectAfter.w
+    await editorSession.evaluate(`(async () => {
+      const handle = document.querySelector('[data-smoke="preview-handle-se"]')
+      const start = handle.getBoundingClientRect()
+      const fire = (node, type, x, y) => node.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: y }))
+      fire(handle, 'pointerdown', start.left + start.width / 2, start.top + start.height / 2)
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      fire(window, 'pointermove', start.left + start.width / 2 + 50, start.top + start.height / 2 + 30)
+      fire(window, 'pointerup', start.left + start.width / 2 + 50, start.top + start.height / 2 + 30)
+    })()`)
+    await waitForSaved(editorSession)
+    const afterResize = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    const resized = afterResize.pages.at(-1).elements.find((element) => element.kind === 'photo')
+    const resizedPhoto = afterResize.photos.find((photo) => photo.id === resized.photoId)
+    record(
+      '角手柄等比缩放，宽高比保持',
+      resized.rect.w > widthBefore && Math.abs(resized.rect.h - resized.rect.w / resizedPhoto.aspect) < 0.2,
+      `${widthBefore}mm → ${resized.rect.w}mm`
+    )
+
+    // 信息区：选素材照片只看照片详情；点工作区显示项目信息
+    await editorSession.evaluate(`document.querySelector('[data-smoke="photo-pick"]').click()`)
+    const photoSide = await waitFor(
+      '信息区显示照片详情',
+      async () =>
+        (await editorSession.evaluate(`document.querySelector('[data-smoke="side-photo"]') !== null && document.querySelector('[data-smoke="side-project"]') === null`))
+          ? true
+          : null,
+      5000
+    )
+    record('选中素材照片时信息区只显示照片详情', photoSide === true)
+    await editorSession.evaluate(`document.querySelector('[data-smoke="preview-canvas"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 4, clientY: 4 }))`)
+    const projectSide = await waitFor(
+      '信息区回到项目信息',
+      async () =>
+        (await editorSession.evaluate(`document.querySelector('[data-smoke="side-project"]') !== null && document.querySelector('[data-smoke="side-photo"]') === null`))
+          ? true
+          : null,
+      5000
+    )
+    record('点击工作区时信息区显示项目信息', projectSide === true)
+    record('界面不再显示开发检查', (await editorSession.evaluate(`document.body.innerText.includes('开发检查')`)) === false)
+
+    // 页面设置：方向与四边距统一生效并落盘
+    await editorSession.evaluate(`(() => {
+      const select = document.querySelector('[data-smoke="project-orientation"]')
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set
+      setter.call(select, 'landscape')
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+    await waitForSaved(editorSession)
+    const afterOrientation = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    const landscapeWidth = await editorSession.evaluate(
+      `(() => { const page = document.querySelector('[data-smoke="preview-page"] .pz-page'); return page === null ? '' : getComputedStyle(page).getPropertyValue('--pz-page-w').trim() })()`
+    )
+    record(
+      '切 A4 横向后所有页面共用新方向',
+      afterOrientation.layout.orientation === 'landscape' && landscapeWidth === '297mm',
+      `${afterOrientation.layout.orientation} · ${landscapeWidth}`
+    )
+
+    await editorSession.evaluate(`(() => {
+      const input = document.querySelector('[data-smoke="project-margin-top"]')
+      input.focus()
+      input.select()
+    })()`)
+    await editorSession.send('Input.insertText', { text: '20' })
+    await sleep(300)
+    await editorSession.evaluate(`document.querySelector('[data-smoke="project-margin-top"]').blur()`)
+    await waitForSaved(editorSession)
+    const afterMargin = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    record('显示区边距经项目信息落盘', afterMargin.layout.marginsMm.top === 20, `上边距 ${afterMargin.layout.marginsMm.top}mm`)
+
     await callInEditor(editorSession, 'project:close', { root: projectRoot })
   } finally {
     printSession?.close()
@@ -1143,733 +1006,6 @@ async function runHistoryChecks(editorSession) {
   }
 }
 
-/**
- * T10 的真实环境验收（需求文档 FR-PREVIEW-01…04、FR-LAYOUT-02/03，总体设计稿 §4.1）：
- * 预览面板渲染随包模板的真实版面，缩放只改预览比例，翻页/跳页、槽位选择与裁切手柄都作用在
- * 真实项目文件上；自动排版与换版式经确认后落盘。断言只看 DOM 契约、mm 几何与磁盘字节，
- * 不做像素与观感判定（AGENTS.md §7.4）。
- */
-async function runPreviewChecks(editorSession) {
-  const workspace = await mkdtemp(path.join(tmpdir(), 'pz-smoke-preview-'))
-  const projectRoot = path.join(workspace, '预览项目')
-  const cameraCard = path.join(workspace, '相机卡')
-  try {
-    await mkdir(projectRoot, { recursive: true })
-    await mkdir(cameraCard, { recursive: true })
-    await writeFile(
-      path.join(projectRoot, 'project.json'),
-      JSON.stringify(emptyProject({ name: '预览项目', subtitle: '与导出一致' }), null, 2),
-      'utf8'
-    )
-
-    const sources = []
-    for (const [index, shape] of SAMPLE_SHAPES.entries()) {
-      const file = path.join(cameraCard, shape.file)
-      sources.push(file)
-      await SHARP({
-        create: { width: shape.width, height: shape.height, channels: 3, background: `hsl(${shape.hue} 45% ${34 + index * 3}%)` }
-      })
-        .jpeg({ quality: 72 })
-        .toFile(file)
-    }
-
-    const opened = await callInEditor(editorSession, 'project:open', { root: projectRoot })
-    const imported = await callInEditor(editorSession, 'photo:import', {
-      requestId: randomUUID(),
-      root: projectRoot,
-      files: sources,
-      duplicatePolicy: 'ask',
-      existingHashes: []
-    })
-    const photoIds = imported.photos.map((photo) => photo.id)
-    await callInEditor(editorSession, 'project:save', {
-      root: projectRoot,
-      document: { ...opened.project.document, photos: imported.photos }
-    })
-    await callInEditor(editorSession, 'project:close', { root: projectRoot })
-    await callInEditor(editorSession, 'project:open', { root: projectRoot })
-
-    const empty = await waitFor(
-      '预览面板进入空页面状态',
-      async () => {
-        const value = await editorSession.evaluate(`(() => ({
-          stage: document.querySelector('[data-smoke="preview-stage"]')?.textContent ?? '',
-          counter: document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? '',
-          enabled: document.querySelector('[data-smoke="preview-auto-layout"]')?.disabled === false
-        }))()`)
-        return value.stage.includes('自动排版') ? value : null
-      },
-      15000
-    )
-    record(
-      '没有页面时预览说清下一步，自动排版按钮可用',
-      empty.enabled && empty.counter.includes('0 / 0'),
-      `${empty.counter} · ${empty.stage.slice(0, 40)}`
-    )
-
-    // T7-UI：自动排版是覆盖手写顺序的高风险操作，必须先确认、再经命令入口落盘
-    await editorSession.evaluate(`document.querySelector('[data-smoke="preview-auto-layout"]').click()`)
-    const previewDialog = await waitFor(
-      '自动排版先弹确认框',
-      async () => {
-        const text = await editorSession.evaluate(`document.querySelector('dialog[open]')?.innerText ?? null`)
-        return text === null ? null : text
-      },
-      8000
-    )
-    record(
-      '自动排版确认框说清页数并说明可撤销',
-      previewDialog.includes('将按当前顺序排成') && previewDialog.includes('Ctrl+Z'),
-      previewDialog.replace(/\s+/g, ' ').slice(0, 120)
-    )
-    await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]').click()`)
-    const emptyLayoutNotice = await waitFor(
-      '自动排版完成并刷新预览',
-      async () => {
-        const text = await editorSession.evaluate(`document.querySelector('[data-smoke="preview-notice"]')?.textContent ?? ''`)
-        return text.includes('已排成') ? text : null
-      },
-      12000
-    )
-    await waitForSaved(editorSession)
-    const emptyLaidOut = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
-    record(
-      '自动排版从无到有生成页面并落盘',
-      emptyLaidOut.pages.length > 1 && emptyLayoutNotice.includes('已排成'),
-      `${emptyLaidOut.pages.length} 页 · ${emptyLayoutNotice}`
-    )
-
-    /*
-     * FR-PHOTO-05：把当前照片设为封面后，它必须同时出现在两处 ——
-     * 第 1 页封面（文字是项目名与副标题）与它自己顺序上的那一页（文字是它的描述）。
-     * 以前封面会把那张照片从正文序列里抽走，它的描述因此永远不显示。
-     */
-    const coverIndex = 2
-    const coverId = photoIds[coverIndex]
-    const coverFile = SAMPLE_SHAPES[coverIndex].file
-    const jumpTo = async (page) => {
-      await editorSession.evaluate(`(() => {
-        const input = document.querySelector('[data-smoke="preview-jump"]')
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-        setter.call(input, '${page}')
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-        document.querySelector('[data-smoke="preview-jump-go"]').click()
-      })()`)
-      return waitFor(
-        `预览翻到第 ${page} 页`,
-        async () =>
-          ((await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`)).includes(
-            `第 ${page} /`
-          )
-            ? true
-            : null),
-        8000
-      )
-    }
-    const currentPageText = async () =>
-      editorSession.evaluate(
-        `document.querySelector('[data-smoke="preview-page"] .pz-page')?.innerText.replace(/\\s+/g, ' ') ?? ''`
-      )
-
-    await editorSession.evaluate(
-      `document.querySelector('[data-photo-index="${coverIndex}"]').querySelector('[data-smoke="photo-pick"]').click()`
-    )
-    // 详情面板要真切到这一张再点：`aria-pressed=false` 对任何非封面照片都成立，
-    // 只看它会把上一张设成封面（面板还没换过来时点下去就是这个结果）
-    await waitFor(
-      '详情面板切到要设为封面的那张',
-      async () => {
-        // 文件名是输入框（`innerText` 看不见 input），且只放主名，扩展名单独一段
-        const name = await editorSession.evaluate(
-          `document.querySelector('[data-smoke="photo-detail"] input[aria-label="照片文件名"]')?.value ?? ''`
-        )
-        return name === coverFile.replace(/\.[^.]+$/, '') ? true : null
-      },
-      8000
-    )
-    await waitFor(
-      '详情面板出现封面开关',
-      async () =>
-        (await editorSession.evaluate(
-          `document.querySelector('[data-smoke="photo-cover-toggle"]')?.getAttribute('aria-pressed') === 'false'`
-        ))
-          ? true
-          : null,
-      8000
-    )
-    await editorSession.evaluate(`document.querySelector('[data-smoke="photo-cover-toggle"]').click()`)
-    await waitFor(
-      '封面写入项目文件',
-      async () =>
-        JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).meta.coverPhotoId === coverId
-          ? true
-          : null,
-      15000
-    )
-
-    // 给它一段描述：这样"描述有没有地方显示"才是看得见的事，而不是只比对了文字块绑定
-    const coverCaption = '这张被设成封面，它的描述应当留在自己那一页上。'
-    await editorSession.evaluate(`(() => {
-      const el = document.querySelector('[data-smoke="desc-editor"]')
-      if (el === null) throw new Error('描述编辑器没有挂载')
-      el.focus()
-      const range = document.createRange()
-      range.selectNodeContents(el)
-      range.collapse(false)
-      const selection = window.getSelection()
-      selection.removeAllRanges()
-      selection.addRange(range)
-    })()`)
-    await editorSession.send('Input.insertText', { text: coverCaption })
-    await waitForSaved(editorSession)
-
-    await editorSession.evaluate(`document.querySelector('[data-smoke="preview-auto-layout"]').click()`)
-    await waitFor(
-      '排版确认框出现',
-      async () =>
-        ((await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]') !== null`))
-          ? true
-          : null),
-      8000
-    )
-    await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]').click()`)
-    const coverLayout = await waitFor(
-      '封面照片出现在第 1 页与它自己那一页',
-      async () => {
-        const disk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
-        const coverPage = disk.pages[0]
-        const bodyIndex = disk.pages.findIndex(
-          (page, index) => index > 0 && page.slots.some((slot) => slot.photoId === coverId)
-        )
-        return coverPage?.slots[0]?.photoId === coverId && bodyIndex > 0 ? { disk, bodyIndex } : null
-      },
-      15000
-    )
-    const coverBody = coverLayout.disk.pages[coverLayout.bodyIndex]
-    const describedOnOwnPage = coverBody.texts.some(
-      (text) => text.kind === 'photo-description' && text.photoId === coverId
-    )
-    const distinctPhotos = new Set(
-      coverLayout.disk.pages.flatMap((page) => page.slots.map((slot) => slot.photoId)).filter((id) => id !== null)
-    )
-    record(
-      '设为封面后：第 1 页是封面，它自己那一页仍在且绑着描述（FR-PHOTO-05）',
-      coverLayout.disk.pages[0].patternId.includes('cover') &&
-        describedOnOwnPage &&
-        distinctPhotos.size === photoIds.length,
-      `封面用第 ${coverIndex + 1} 张 · 正文第 ${coverLayout.bodyIndex + 1} 页 · 全书 ${distinctPhotos.size}/${photoIds.length} 张`
-    )
-
-    // 封面页配的是项目名与副标题（不是这张照片的描述）
-    await jumpTo(1)
-    const coverPageText = await waitFor(
-      '翻回第 1 页读封面文字',
-      async () => {
-        const text = await currentPageText()
-        return text.includes('预览项目') ? text : null
-      },
-      8000
-    )
-    record(
-      '封面页显示项目名与副标题，不抢这张照片的描述',
-      coverPageText.includes('预览项目') && coverPageText.includes('与导出一致') && !coverPageText.includes(coverCaption),
-      coverPageText.slice(0, 60)
-    )
-
-    // 它自己那一页：渲染出来的字必须是它的描述（绑定对了不算数，看得见才算）
-    await jumpTo(coverLayout.bodyIndex + 1)
-    const ownPageText = await waitFor(
-      '翻到封面照片自己那一页读描述',
-      async () => {
-        const text = await currentPageText()
-        return text.includes(coverCaption) ? text : null
-      },
-      8000
-    )
-    record(
-      '封面照片自己那一页上印着它的描述（FR-PHOTO-05 的用户可见结果）',
-      ownPageText.includes(coverCaption),
-      ownPageText.slice(0, 60)
-    )
-
-    // 回到第 1 页，再点一次改回自动：封面引用清空，正文序列不受影响
-    await jumpTo(1)
-    await editorSession.evaluate(`document.querySelector('[data-smoke="photo-cover-toggle"]').click()`)
-    await waitFor(
-      '取消封面写回项目文件',
-      async () =>
-        JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).meta.coverPhotoId === null
-          ? true
-          : null,
-      15000
-    )
-    record('再点一次取消封面，coverPhotoId 回到未指定', true)
-
-    // T6-SETTINGS：页面尺寸与页码都经 documentCommands 写入文档，尺寸变更要重排并刷新预览
-    const templateOptions = await editorSession.evaluate(
-      `document.querySelectorAll('[data-smoke="page-template"] option').length`
-    )
-    record('页面设置列出随包模板（FR-LAYOUT-04）', templateOptions >= 2, `${templateOptions} 个模板`)
-
-    const applyPageSize = async (size) => {
-      await editorSession.evaluate(`(() => {
-        const select = document.querySelector('[data-smoke="page-size"]')
-        select.value = '${size}'
-        select.dispatchEvent(new Event('change', { bubbles: true }))
-        document.querySelector('[data-smoke="page-apply"]').click()
-      })()`)
-      await waitFor(
-        '页面设置确认框出现',
-        async () => ((await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]') !== null`)) ? true : null)
-      )
-      await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]').click()`)
-      const text = await waitFor(
-        '页面设置应用完成',
-        async () => {
-          const notice = await editorSession.evaluate(`document.querySelector('[data-smoke="page-settings-notice"]')?.textContent ?? ''`)
-          return notice.includes('已排成') ? notice : null
-        },
-        15000
-      )
-      await waitForSaved(editorSession)
-      return text
-    }
-
-    const landscapeNotice = await applyPageSize('A4-landscape')
-    const landscapeDisk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
-    const landscapeWidth = await editorSession.evaluate(`(() => {
-      const page = document.querySelector('[data-smoke="preview-page"] .pz-page')
-      return page === null ? 0 : parseFloat(getComputedStyle(page).width)
-    })()`)
-    record(
-      '切到 A4 横版：文档落盘、页面重排、预览按 297mm 出框',
-      landscapeDisk.layout.pageSize === 'A4-landscape' &&
-        landscapeDisk.pages.every((page) => page.patternId.endsWith('-landscape')) &&
-        Math.abs(landscapeWidth - 297 * (96 / 25.4)) < 0.6 &&
-        landscapeNotice.includes('Ctrl+Z'),
-      `${landscapeDisk.pages.length} 页 · ${landscapeWidth.toFixed(1)}px · ${landscapeNotice}`
-    )
-
-    await applyPageSize('A4-portrait')
-    const portraitDisk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
-    record('切回 A4 纵版：版面与落盘同步恢复', portraitDisk.layout.pageSize === 'A4-portrait')
-
-    await editorSession.evaluate(`document.querySelector('[data-smoke="page-numbers"]').click()`)
-    await waitForSaved(editorSession)
-    const numbersOff = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
-    record('页码开关经唯一写入口落盘', numbersOff.layout.showPageNumbers === false)
-    await editorSession.evaluate(`document.querySelector('[data-smoke="page-numbers"]').click()`)
-    await waitForSaved(editorSession)
-
-    // T5-CAPACITY：描述面板按照片所在页给出"本页约可容纳 N 字"（封面页没有描述块，逐张找到有容量的那张）
-    const rowCount = await editorSession.evaluate(`document.querySelectorAll('[data-photo-index]').length`)
-    let capacityHint = ''
-    for (let index = 0; index < rowCount && !capacityHint.includes('本页约可容纳'); index += 1) {
-      await editorSession.evaluate(
-        `document.querySelector('[data-photo-index="${index}"]').querySelector('[data-smoke="photo-pick"]').click()`
-      )
-      await new Promise((resolve) => setTimeout(resolve, 400))
-      capacityHint = await editorSession.evaluate(
-        `document.querySelector('[data-smoke="desc-capacity"]')?.textContent ?? ''`
-      )
-    }
-    record('描述面板按所在页给出容量提示（T5-CAPACITY）', capacityHint.includes('本页约可容纳'), capacityHint)
-
-    // FR-PROJ-06 / FR-PHOTO-05：项目名与重点标记都经唯一写入口落盘
-    await editorSession.evaluate(`(() => {
-      const input = document.querySelector('[data-smoke="project-name-input"]')
-      input.focus()
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-      setter.call(input, '预览项目改名')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })()`)
-    await sleep(200)
-    await editorSession.evaluate(`document.querySelector('[data-smoke="project-name-input"]').blur()`)
-    await waitForSaved(editorSession)
-    const renamedDisk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
-    const renamedHeader = await editorSession.evaluate(
-      `document.querySelector('[data-smoke="project-name"]')?.textContent ?? ''`
-    )
-    record(
-      '项目名经项目面板写进项目文件并更新顶栏（FR-PROJ-06）',
-      renamedDisk.meta.name === '预览项目改名' && renamedHeader === '预览项目改名',
-      `${renamedDisk.meta.name} · ${renamedHeader}`
-    )
-
-    await editorSession.evaluate(`document.querySelector('[data-smoke="photo-star"]').click()`)
-    await waitForSaved(editorSession)
-    const starredDisk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
-    const starredPressed = await editorSession.evaluate(
-      `document.querySelector('[data-smoke="photo-star"]').getAttribute('aria-pressed')`
-    )
-    record(
-      '重点标记写入项目文件并反映在行内按钮（FR-PHOTO-05）',
-      starredDisk.photos[0]?.starred === true && starredPressed === 'true',
-      String(starredDisk.photos[0]?.starred)
-    )
-
-    // 版式示意按草稿模板与尺寸派生（FR-LAYOUT-01）
-    const schemeCount = await waitFor(
-      '页面设置展示版式示意',
-      async () => {
-        const count = await editorSession.evaluate(`document.querySelectorAll('[data-smoke="pattern-scheme"]').length`)
-        return count >= 2 ? count : null
-      },
-      8000
-    )
-    record('页面设置按所选模板与尺寸展示版式示意（FR-LAYOUT-01）', schemeCount >= 2, `${schemeCount} 个版式`)
-
-    const detailText = await editorSession.evaluate(
-      `document.querySelector('[data-smoke="photo-detail"]')?.innerText.replace(/\\s+/g, ' ') ?? ''`
-    )
-    record(
-      '照片详情展示所选照片的尺寸、时间与哈希（FR-PHOTO-04）',
-      detailText.includes('显示尺寸') && detailText.includes('拍摄时间') && detailText.includes('哈希') && detailText.includes('GPS'),
-      detailText.slice(0, 120)
-    )
-
-    // 版式夹具给出确定的页序列（六个版式各一页），预览断言不依赖自动排版的具体打分
-    await callInEditor(editorSession, 'project:close', { root: projectRoot })
-    const disk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
-    disk.pages = fixturePages(photoIds)
-    await writeFile(path.join(projectRoot, 'project.json'), JSON.stringify(disk, null, 2), 'utf8')
-    await callInEditor(editorSession, 'project:open', { root: projectRoot })
-
-    const firstPage = await waitFor(
-      '预览渲染出第一页且图片就绪',
-      async () => {
-        const value = await editorSession.evaluate(`(() => {
-          const scaler = document.querySelector('[data-smoke="preview-page"]')
-          if (scaler === null) return null
-          const page = scaler.querySelector('.pz-page')
-          const images = [...(page?.querySelectorAll('img') ?? [])]
-          return {
-            counter: document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? '',
-            widthPx: page === null ? 0 : parseFloat(getComputedStyle(page).width),
-            images: images.length,
-            loaded: images.length > 0 && images.every((img) => img.complete && img.naturalWidth > 0),
-            previewOnly: images.every((img) => img.src.includes('/derived/preview/')),
-            slots: scaler.querySelectorAll('[data-smoke^="preview-slot-"]').length
-          }
-        })()`)
-        return value && value.loaded && value.counter.includes('/ 6') ? value : null
-      },
-      25000
-    )
-    // mm → px 的唯一换算（96dpi）：预览缩放不能改写版面几何（§4.1）
-    const MM = 96 / 25.4
-    record(
-      '预览按文档渲染 6 页，页宽 210mm，取图走预览档',
-      Math.abs(firstPage.widthPx - 210 * MM) < 0.6 && firstPage.previewOnly && firstPage.slots === 1,
-      `${firstPage.counter} · ${firstPage.widthPx.toFixed(1)}px · ${firstPage.images} 张`
-    )
-
-    await editorSession.evaluate(`document.querySelector('[data-smoke="preview-next"]').click()`)
-    await waitFor(
-      '翻到第 2 页',
-      async () =>
-        ((await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`)).includes(
-          '第 2 / 6 页'
-        )
-          ? true
-          : null),
-      8000
-    )
-    await editorSession.evaluate(`(() => {
-      const input = document.querySelector('[data-smoke="preview-jump"]')
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-      setter.call(input, '5')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      document.querySelector('[data-smoke="preview-jump-go"]').click()
-      return true
-    })()`)
-    const jumped = await waitFor(
-      '跳到第 5 页',
-      async () =>
-        ((await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`)).includes(
-          '第 5 / 6 页'
-        )
-          ? true
-          : null),
-      8000
-    )
-    record('上一页/下一页与跳页把预览移到目标页', jumped === true)
-
-    // T12：预览翻页与缩放快捷键（←/→、Ctrl+ +/-）直接作用在预览状态上
-    const beforeHotkeyPage = await editorSession.evaluate(
-      `document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`
-    )
-    await editorSession.evaluate(
-      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))`
-    )
-    const steppedForward = await waitFor(
-      '→ 翻到下一页',
-      async () => {
-        const text = await editorSession.evaluate(
-          `document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`
-        )
-        return text !== beforeHotkeyPage ? text : null
-      },
-      8000
-    )
-    await editorSession.evaluate(
-      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))`
-    )
-    const steppedBack = await waitFor(
-      '← 回到上一页',
-      async () => {
-        const text = await editorSession.evaluate(
-          `document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`
-        )
-        return text === beforeHotkeyPage ? text : null
-      },
-      8000
-    )
-    record('←/→ 翻页与按钮同一套状态', steppedForward !== beforeHotkeyPage && steppedBack === beforeHotkeyPage, `${beforeHotkeyPage} → ${steppedForward}`)
-
-    const zoomBeforeHotkey = await editorSession.evaluate(
-      `document.querySelector('[data-smoke="preview-zoom"]')?.textContent ?? ''`
-    )
-    await editorSession.evaluate(
-      `window.dispatchEvent(new KeyboardEvent('keydown', { key: '=', ctrlKey: true, bubbles: true, cancelable: true }))`
-    )
-    const zoomIn = await waitFor(
-      'Ctrl+= 放大预览',
-      async () => {
-        const text = await editorSession.evaluate(
-          `document.querySelector('[data-smoke="preview-zoom"]')?.textContent ?? ''`
-        )
-        return text !== zoomBeforeHotkey ? text : null
-      },
-      8000
-    )
-    await editorSession.evaluate(
-      `window.dispatchEvent(new KeyboardEvent('keydown', { key: '-', ctrlKey: true, bubbles: true, cancelable: true }))`
-    )
-    const zoomOut = await waitFor(
-      'Ctrl+- 缩小预览',
-      async () => {
-        const text = await editorSession.evaluate(
-          `document.querySelector('[data-smoke="preview-zoom"]')?.textContent ?? ''`
-        )
-        return text === zoomBeforeHotkey ? text : null
-      },
-      8000
-    )
-    record('Ctrl+ +/- 只改预览缩放并回到原比例', zoomIn !== zoomBeforeHotkey && zoomOut === zoomBeforeHotkey, `${zoomBeforeHotkey} → ${zoomIn} → ${zoomOut}`)
-
-    await editorSession.evaluate(
-      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', ctrlKey: true, bubbles: true, cancelable: true }))`
-    )
-    const exportByHotkey = await waitFor(
-      'Ctrl+E 打开导出对话框',
-      async () =>
-        (await editorSession.evaluate(`document.querySelector('dialog[data-smoke="export-dialog"][open]') !== null`))
-          ? true
-          : null,
-      8000
-    )
-    await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="export-close"]').click()`)
-    await waitFor(
-      '导出对话框关闭',
-      async () =>
-        (await editorSession.evaluate(`document.querySelector('dialog[data-smoke="export-dialog"][open]') === null`))
-          ? true
-          : null,
-      8000
-    )
-    record('Ctrl+E 与顶栏按钮打开同一个导出对话框', exportByHotkey === true)
-
-    const beforeZoom = await editorSession.evaluate(`(() => {
-      const scaler = document.querySelector('[data-smoke="preview-page"]')
-      return {
-        scalerWidth: scaler?.getBoundingClientRect().width ?? 0,
-        pageWidth: parseFloat(getComputedStyle(scaler.querySelector('.pz-page')).width)
-      }
-    })()`)
-    await editorSession.evaluate(`document.querySelector('[data-smoke="preview-zoom-in"]').click()`)
-    await sleep(120)
-    const afterZoom = await editorSession.evaluate(`(() => {
-      const scaler = document.querySelector('[data-smoke="preview-page"]')
-      return {
-        scalerWidth: scaler?.getBoundingClientRect().width ?? 0,
-        pageWidth: parseFloat(getComputedStyle(scaler.querySelector('.pz-page')).width)
-      }
-    })()`)
-    record(
-      '放大只改预览比例，版面宽度仍按 mm 不变',
-      afterZoom.scalerWidth > beforeZoom.scalerWidth + 1 &&
-        Math.abs(afterZoom.pageWidth - beforeZoom.pageWidth) < 0.01,
-      `${beforeZoom.scalerWidth.toFixed(1)} → ${afterZoom.scalerWidth.toFixed(1)}px`
-    )
-
-    // 回到第 2 页（一对双图版式）：选中槽位、拖动裁切手柄
-    await editorSession.evaluate(`(() => {
-      const input = document.querySelector('[data-smoke="preview-jump"]')
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-      setter.call(input, '2')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      document.querySelector('[data-smoke="preview-jump-go"]').click()
-      return true
-    })()`)
-    await waitFor(
-      '回到第 2 页',
-      async () =>
-        ((await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`)).includes(
-          '第 2 / 6 页'
-        )
-          ? true
-          : null),
-      8000
-    )
-    await editorSession.evaluate(`document.querySelector('[data-smoke="preview-slot-0"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`)
-    const handleShown = await waitFor(
-      '选中槽位后显示裁切手柄',
-      async () => ((await editorSession.evaluate(`document.querySelector('[data-smoke="preview-focus-handle"]') !== null`)) ? true : null),
-      8000
-    )
-    const dragged = await editorSession.evaluate(`(() => {
-      const handle = document.querySelector('[data-smoke="preview-focus-handle"]')
-      if (handle === null) return false
-      const box = handle.parentElement.getBoundingClientRect()
-      window.__pzFocusBox = box
-      handle.dispatchEvent(new PointerEvent('pointerdown', {
-        bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, pointerType: 'mouse',
-        button: 0, buttons: 1, clientX: box.left + box.width * 0.5, clientY: box.top + box.height * 0.5
-      }))
-      return true
-    })()`)
-    await sleep(150)
-    await editorSession.evaluate(`(() => {
-      const box = window.__pzFocusBox
-      const at = (x, y) => ({ clientX: box.left + box.width * x, clientY: box.top + box.height * y })
-      window.dispatchEvent(new PointerEvent('pointermove', {
-        bubbles: true, pointerId: 7, isPrimary: true, pointerType: 'mouse', buttons: 1, ...at(0.25, 0.75)
-      }))
-      window.dispatchEvent(new PointerEvent('pointerup', {
-        bubbles: true, pointerId: 7, isPrimary: true, pointerType: 'mouse', button: 0, buttons: 0, ...at(0.25, 0.75)
-      }))
-      return true
-    })()`)
-    await waitForSaved(editorSession)
-    const focused = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).pages[1].slots[0].focus
-    record(
-      '拖动裁切手柄把视点写进项目文件（0–1 归一化）',
-      handleShown === true && dragged === true && Math.abs(focused.x - 0.25) < 0.05 && Math.abs(focused.y - 0.75) < 0.05,
-      JSON.stringify(focused)
-    )
-
-    // 第 2 页是「上下双图」，换成同槽位数的「并排竖图 · 长文在下」
-    const switched = await editorSession.evaluate(`(() => {
-      const select = document.querySelector('[data-smoke="preview-switch-pattern"]')
-      if (select === null) return false
-      const option = [...select.options].find((item) => item.value === 'tall-pair')
-      if (option === undefined) return false
-      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set
-      setter.call(select, 'tall-pair')
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-      return true
-    })()`)
-    const switchNotice = await waitFor(
-      '换版式后给出结果',
-      async () => {
-        const text = await editorSession.evaluate(`document.querySelector('[data-smoke="preview-notice"]')?.textContent ?? ''`)
-        return text.includes('已换成') ? text : null
-      },
-      8000
-    )
-    await waitForSaved(editorSession)
-    const switchedDisk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
-    record(
-      '选中页换版式经命令入口落盘，改动即锁定',
-      switched === true &&
-        switchNotice.includes('已锁定') &&
-        switchedDisk.pages.some((page) => page.patternId === 'tall-pair' && page.locked === true),
-      switchNotice
-    )
-
-    // FR-LAYOUT-05：页序调整与删除页都经唯一写入口，可 Ctrl+Z 撤销
-    const manageBefore = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).pages.map(
-      (page) => page.id
-    )
-    await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-down"]').click()`)
-    const manageMoved = await waitFor(
-      '页序调整写进项目文件',
-      async () => {
-        const ids = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).pages.map(
-          (page) => page.id
-        )
-        return ids[2] === manageBefore[1] ? ids : null
-      },
-      8000
-    )
-    record(
-      '下移本页把页序写进项目文件（FR-LAYOUT-05）',
-      manageMoved[2] === manageBefore[1] && manageMoved[1] === manageBefore[2],
-      `${manageMoved.slice(0, 3).join(' / ')}`
-    )
-
-    await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-delete"]').click()`)
-    await waitFor(
-      '删除页的确认框出现',
-      async () =>
-        ((await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]') !== null`))
-          ? true
-          : null),
-      8000
-    )
-    await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]').click()`)
-    const afterDelete = await waitFor(
-      '删除本页后页数减少',
-      async () => {
-        const pages = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).pages
-        return pages.length === 5 ? pages : null
-      },
-      8000
-    )
-    record('删除本页后页数减少，照片仍留在项目里', afterDelete.length === 5, `${afterDelete.length} 页`)
-
-    // 确认框彻底关闭后再发撤销键，避免按键被"模态对话框打开"的规则挡掉
-    await waitFor(
-      '删除确认框关闭',
-      async () => ((await editorSession.evaluate(`document.querySelector('dialog[open]') === null`)) ? true : null),
-      5000
-    )
-    await editorSession.evaluate(`document.querySelector('[data-smoke="undo"]').click()`)
-    await waitFor(
-      '撤销删除后页数恢复',
-      async () => {
-        const pages = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).pages
-        return pages.length === 6 ? pages : null
-      },
-      15000
-    )
-    await editorSession.evaluate(`document.querySelector('[data-smoke="undo"]').click()`)
-    let restored = null
-    try {
-      restored = await waitFor(
-        '撤销页序调整后页序还原',
-        async () => {
-          const pages = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).pages
-          return pages.length === 6 && pages[1].id === manageBefore[1] ? pages : null
-        },
-        10000
-      )
-    } catch {
-      restored = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8')).pages
-    }
-    record(
-      '删除页与页序调整都能用 Ctrl+Z 撤销',
-      restored.length === 6 && restored[1].id === manageBefore[1],
-      `before=${manageBefore.slice(0, 3).join(',')} after=${restored.slice(0, 3).map((page) => page.id).join(',')}`
-    )
-
-    await callInEditor(editorSession, 'project:close', { root: projectRoot })
-  } finally {
-    await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined)
-  }
-}
-
 /** PDF 每页内容流字节数：0 表示这一页什么都没画出来（空白页自检） */
 function pdfPageContentSizes(pdf) {
   return pdf.getPages().map((page) => {
@@ -1927,7 +1063,7 @@ function pixelDiffRatio(first, second, shiftX, shiftY) {
 
 /**
  * T11 的真实环境验收（需求文档 FR-EXPORT-01…05，总体设计稿 §6）：
- * 摘要、画质、含封面全部从文档派生并经命令入口落盘；真实导出走离屏窗口分批 `printToPDF`，
+ * 摘要与画质从文档派生并经命令入口落盘；真实导出走离屏窗口分批 `printToPDF`，
  * 断言只认磁盘上的 PDF 字节（页数、空白页、字体嵌入）、取消后的残留，
  * 以及"预览与打印是同一份版面"的像素差异（AGENTS.md §7.2/§7.4）。
  */
@@ -1965,7 +1101,6 @@ async function runExportChecks(editorSession) {
       duplicatePolicy: 'ask',
       existingHashes: []
     })
-    const photoIds = imported.photos.map((photo) => photo.id)
     await callInEditor(editorSession, 'project:save', {
       root: projectRoot,
       document: { ...opened.project.document, photos: imported.photos }
@@ -1974,23 +1109,24 @@ async function runExportChecks(editorSession) {
 
     const disk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
     disk.photos = disk.photos.map((photo, index) => ({ ...photo, description: sampleDescription(index) }))
-    disk.pages = fixturePages(photoIds)
+    disk.pages = fixturePages(disk.photos)
     await writeFile(path.join(projectRoot, 'project.json'), JSON.stringify(disk, null, 2), 'utf8')
-    await callInEditor(editorSession, 'project:open', { root: projectRoot })
+    const reopened = await callInEditor(editorSession, 'project:open', { root: projectRoot })
+    const document = reopened.project.document
+    const pageCount = document.pages.length
 
     await waitFor(
-      '预览渲染 6 页并补齐预览档',
+      '预览渲染全部页面并补齐预览档',
       async () => {
         const value = await editorSession.evaluate(`(() => {
-          const scaler = document.querySelector('[data-smoke="preview-page"]')
-          const page = scaler?.querySelector('.pz-page')
+          const page = document.querySelector('[data-smoke="preview-page"] .pz-page')
           const images = [...(page?.querySelectorAll('img') ?? [])]
           return {
             counter: document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? '',
             loaded: images.length > 0 && images.every((img) => img.complete && img.naturalWidth > 0)
           }
         })()`)
-        return value.loaded && value.counter.includes('/ 6') ? value : null
+        return value.loaded && value.counter.includes(`/ ${pageCount}`) ? value : null
       },
       30000
     )
@@ -2005,13 +1141,13 @@ async function runExportChecks(editorSession) {
           quality: document.querySelector('[data-smoke="export-quality"]')?.value ?? '',
           estimate: document.querySelector('[data-smoke="export-estimate"]')?.textContent ?? ''
         }))()`)
-        return value.pages === '6' && value.path.endsWith('.pdf') ? value : null
+        return value.pages === String(pageCount) && value.path.endsWith('.pdf') ? value : null
       },
       15000
     )
     record(
-      '导出摘要从文档派生：6 页、默认 300DPI、输出到项目 export/',
-      summary.pages === '6' &&
+      '导出摘要从文档派生：页数、默认 300DPI、输出到项目 export/',
+      summary.pages === String(pageCount) &&
         summary.quality === 'dpi300' &&
         path.dirname(summary.path) === exportDir &&
         path.basename(summary.path).startsWith('导出项目-'),
@@ -2025,35 +1161,6 @@ async function runExportChecks(editorSession) {
       '导出前展示将写入的 PDF 元数据并声明不含 GPS 与源路径（FR-EXPORT-05）',
       metadataText.includes('导出项目') && metadataText.includes('PhotoZine') && metadataText.includes('不含 GPS'),
       metadataText.slice(0, 120)
-    )
-
-    const coverOff = await editorSession.evaluate(
-      `(() => { const box = document.querySelector('[data-smoke="export-include-cover"]'); if (box === null) return null; box.click(); return box.checked })()`
-    )
-    const fivePages = await waitFor(
-      '取消勾选封面后摘要变为 5 页',
-      async () => {
-        const value = await editorSession.evaluate(`document.querySelector('[data-smoke="export-pages"]')?.textContent ?? ''`)
-        return value === '5' ? value : null
-      },
-      8000
-    )
-    await waitForSaved(editorSession)
-    const coverOffDisk = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
-    await editorSession.evaluate(`document.querySelector('[data-smoke="export-include-cover"]').click()`)
-    await waitFor(
-      '重新勾选封面后摘要回到 6 页',
-      async () => {
-        const value = await editorSession.evaluate(`document.querySelector('[data-smoke="export-pages"]')?.textContent ?? ''`)
-        return value === '6' ? value : null
-      },
-      8000
-    )
-    await waitForSaved(editorSession)
-    record(
-      '含封面开关经命令入口落盘，页数摘要随之变化',
-      coverOff === false && fivePages === '5' && coverOffDisk.export.includeCover === false,
-      `勾选后 ${summary.pages} 页 / 取消后 ${fivePages} 页`
     )
 
     const setQuality = async (quality) => {
@@ -2112,12 +1219,12 @@ async function runExportChecks(editorSession) {
     const contentSizes = pdfPageContentSizes(pdf)
     record(
       '导出的 PDF 可打开、页数与预览一致且没有空白页',
-      pdf.getPageCount() === 6 && contentSizes.every((size) => size > 0),
+      pdf.getPageCount() === pageCount && contentSizes.every((size) => size > 0),
       `${pdf.getPageCount()} 页 · 内容流 ${contentSizes.join('/')} 字节`
     )
     record(
       '导出结果自检通过：字体全部嵌入、字节落盘',
-      result.text.includes('已导出 6 页') && result.text.includes('均已嵌入') && pdfBytes.byteLength > 0,
+      result.text.includes(`已导出 ${pageCount} 页`) && result.text.includes('均已嵌入') && pdfBytes.byteLength > 0,
       result.text.slice(0, 120)
     )
 
@@ -2131,7 +1238,8 @@ async function runExportChecks(editorSession) {
       8000
     )
 
-    // 像素对比：两边都取预览档、都渲染同一份 `shared/magazine` 版面，只差窗口
+    // 像素对比：两边都取预览档、都渲染同一份 `shared/magazine` 版面，只差窗口。
+    // 打印入口已无界面入口，按导出同一条 IPC 注入文档快照打开。
     await editorSession.evaluate(`(() => {
       const input = document.querySelector('[data-smoke="preview-jump"]')
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
@@ -2143,7 +1251,7 @@ async function runExportChecks(editorSession) {
       '预览回到第 1 页',
       async () =>
         ((await editorSession.evaluate(`document.querySelector('[data-smoke="preview-page-counter"]')?.textContent ?? ''`)).includes(
-          '第 1 / 6 页'
+          `第 1 / ${pageCount} 页`
         )
           ? true
           : null),
@@ -2176,11 +1284,12 @@ async function runExportChecks(editorSession) {
     })()`)
     const editorShot = await SHARP(await captureClip(editorSession, editorRect)).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
 
-    await editorSession.evaluate(`document.querySelector('[data-smoke="open-print"]').click()`)
+    const latest = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
+    await callInEditor(editorSession, 'print-window:open', { document: latest, tier: 'preview' })
     const target = await waitFor('打印窗口出现', async () => await printTarget(), 20000)
     printSession = await connect(target.webSocketDebuggerUrl)
     await waitFor(
-      '打印窗口渲染 6 页且图片就绪',
+      '打印窗口渲染全部页面且图片就绪',
       async () => {
         const value = await printSession.evaluate(`(() => {
           const pages = document.querySelectorAll('.pz-page')
@@ -2190,7 +1299,7 @@ async function runExportChecks(editorSession) {
             loaded: images.length > 0 && images.every((img) => img.complete && img.naturalWidth > 0)
           }
         })()`)
-        return value.pages === 6 && value.loaded ? value : null
+        return value.pages === pageCount && value.loaded ? value : null
       },
       30000
     )
@@ -2239,16 +1348,14 @@ async function runExportChecks(editorSession) {
     await editorSession.send('Emulation.clearDeviceMetricsOverride')
     printSession.close()
     printSession = null
-    await editorSession.evaluate(`document.querySelector('[data-smoke="close-print"]').click()`)
+    await callInEditor(editorSession, 'print-window:close')
     await waitFor('打印窗口关闭', async () => ((await printTarget()) === undefined ? true : null), 10000)
 
     // 取消：把页数扩到多批，删掉打印档强制重新派生，确保能落在"进行中"取消
     await callInEditor(editorSession, 'project:close', { root: projectRoot })
     const expanded = JSON.parse(await readFile(path.join(projectRoot, 'project.json'), 'utf8'))
-    const basePages = fixturePages(photoIds)
-    expanded.pages = Array.from({ length: 6 }, (_, cycle) =>
-      basePages.map((page) => ({ ...page, id: randomUUID(), locked: cycle === 0 ? page.locked : false }))
-    ).flat()
+    const basePages = expanded.pages
+    expanded.pages = Array.from({ length: 6 }, () => basePages.map((page) => ({ ...page, id: randomUUID() }))).flat()
     await writeFile(path.join(projectRoot, 'project.json'), JSON.stringify(expanded, null, 2), 'utf8')
     await callInEditor(editorSession, 'project:open', { root: projectRoot })
     await waitFor(
@@ -2378,8 +1485,12 @@ async function runMaintenanceChecks(editorSession) {
     await editorSession.evaluate(`document.querySelector('[data-smoke="settings-clear"]').click()`)
     await waitFor(
       '缓存清理确认框出现',
-      async () => ((await editorSession.evaluate(`document.querySelector('[data-smoke="confirm-ok"]') !== null`)) ? true : null)
+      async () =>
+        (await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]') !== null`))
+          ? true
+          : null
     )
+    await sleep(200)
     await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]').click()`)
     const clearedText = await waitFor(
       '缓存清理完成',
@@ -2423,8 +1534,12 @@ async function runMaintenanceChecks(editorSession) {
       await waitFor(
         '移除确认框出现',
         async () =>
-          (await editorSession.evaluate(`document.querySelector('[data-smoke="confirm-ok"]') !== null`)) ? true : null
+          (await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]') !== null`))
+            ? true
+            : null
       )
+      // 让 showModal 的焦点与关闭回调先落定，再模拟点击
+      await sleep(200)
       await editorSession.evaluate(`document.querySelector('dialog[open] [data-smoke="confirm-ok"]').click()`)
     }
 
@@ -2537,32 +1652,13 @@ try {
   const target = await waitFor('编辑器窗口', async () => await editorTarget())
   editorSession = await connect(target.webSocketDebuggerUrl)
 
-  const infoShown = await waitFor('IPC 应用信息上屏', async () =>
-    (await editorSession.evaluate(
-      `document?.body ? (document.querySelector('[data-smoke="app-info"]')?.textContent ?? '').includes('运行环境') : false`
-    ))
-      ? true
-      : null
-  )
-  record('主进程 → 渲染进程的 IPC 往返', infoShown === true)
-
-  const verdicts = await waitFor('pzfile 三个探针均有结论', async () => {
-    const map = await editorSession.evaluate(
-      `document ? Object.fromEntries([...document.querySelectorAll('[data-smoke-result]')].map((el) => [el.dataset.smokeVerdict, el.dataset.smokeResult])) : {}`
-    )
-    const values = Object.values(map)
-    return values.length === 3 && values.every((value) => value === 'pass' || value === 'fail') ? map : null
-  })
-  record('pzfile 读取授权根内的文件', verdicts.ok === 'pass', `ok=${verdicts.ok}`)
-  record('pzfile 拒绝越出授权根（编码 ..）', verdicts.traversal === 'pass', `traversal=${verdicts.traversal}`)
-  record('pzfile 不存在的文件不放行', verdicts.missing === 'pass', `missing=${verdicts.missing}`)
+  const info = await callInEditor(editorSession, 'app:get-info')
+  record('主进程 → 渲染进程的 IPC 往返', typeof info.version === 'string' && info.version !== '')
 
   await runImportChecks(editorSession)
   await runOrderChecks(editorSession)
   await runHistoryChecks(editorSession)
-  await runDescriptionChecks(editorSession)
-  await runLayoutChecks(editorSession)
-  await runPreviewChecks(editorSession)
+  await runFreeLayoutChecks(editorSession)
   await runExportChecks(editorSession)
   await runMaintenanceChecks(editorSession)
 } catch (error) {

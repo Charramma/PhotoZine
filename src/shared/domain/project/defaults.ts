@@ -8,22 +8,22 @@ import { PROJECT_SCHEMA_VERSION, type ProjectDocument } from './schema'
  */
 export function createEmptyDocument(name: string, id: string, at = new Date()): ProjectDocument {
   const now = at.toISOString()
+  const margin = DEFAULT_PROJECT.marginsMm
   return {
     schemaVersion: PROJECT_SCHEMA_VERSION,
     meta: {
       id,
       name,
       subtitle: '',
-      coverPhotoId: null,
       createdAt: now,
       updatedAt: now
     },
     layout: {
-      templateId: DEFAULT_PROJECT.templateId,
-      pageSize: DEFAULT_PROJECT.pageSize,
+      orientation: DEFAULT_PROJECT.orientation,
+      marginsMm: { top: margin, right: margin, bottom: margin, left: margin },
       showPageNumbers: true
     },
-    export: { quality: 'dpi300', includeCover: true },
+    export: { quality: 'dpi300' },
     photos: [],
     pages: []
   }

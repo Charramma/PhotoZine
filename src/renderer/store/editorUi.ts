@@ -20,6 +20,10 @@ export type PreviewIntent =
 interface EditorUiStore {
   selectedPhotoId: string | null
   selectPhoto(photoId: string | null): void
+  /** 版面上被选中的照片/描述元素；与素材选中互斥 */
+  selectedElement: { pageId: string; elementId: string } | null
+  selectElement(pageId: string, elementId: string): void
+  clearElementSelection(): void
   previewIntent: PreviewIntent | null
   requestPreviewStep(delta: -1 | 1): void
   requestPreviewZoom(delta: -1 | 1): void
@@ -33,11 +37,19 @@ interface EditorUiStore {
   /** `Delete` 与行内按钮共用同一个确认框：列表消费这个意图后弹确认（FR-PHOTO-03） */
   removePhotoRequest: number
   requestRemovePhoto(): void
+  /** 版面元素删除意图：键位表只发意图，由预览面板执行命令并处理焦点 */
+  removeElementRequest: number
+  requestRemoveElement(): void
 }
 
 export const useEditorUi = create<EditorUiStore>((set, get) => ({
   selectedPhotoId: null,
-  selectPhoto: (photoId) => set({ selectedPhotoId: photoId }),
+  // 选中素材照片时清掉版面元素：信息区只显示一个问题来源，避免两个面板争同一块地方
+  selectPhoto: (photoId) => set({ selectedPhotoId: photoId, selectedElement: null }),
+
+  selectedElement: null,
+  selectElement: (pageId, elementId) => set({ selectedElement: { pageId, elementId }, selectedPhotoId: null }),
+  clearElementSelection: () => set({ selectedElement: null }),
 
   previewIntent: null,
   requestPreviewStep: (delta) =>
@@ -55,5 +67,8 @@ export const useEditorUi = create<EditorUiStore>((set, get) => ({
   bumpCacheEpoch: () => set({ cacheEpoch: get().cacheEpoch + 1 }),
 
   removePhotoRequest: 0,
-  requestRemovePhoto: () => set({ removePhotoRequest: get().removePhotoRequest + 1 })
+  requestRemovePhoto: () => set({ removePhotoRequest: get().removePhotoRequest + 1 }),
+
+  removeElementRequest: 0,
+  requestRemoveElement: () => set({ removeElementRequest: get().removeElementRequest + 1 })
 }))

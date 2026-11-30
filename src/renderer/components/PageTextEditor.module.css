@@ -1,0 +1,29 @@
+/*
+ * 页面内就地编辑：几何与字体由文档元素决定，这里只保留编辑器必需的交互反馈。
+ * 打印媒体下整层隐藏（父级叠加层带 .pz-editor-only）。
+ */
+
+.editor {
+  position: absolute;
+  min-height: 6mm;
+  padding: 0;
+  border: 0;
+  outline: 1px dashed rgba(20, 20, 20, 0.65);
+  outline-offset: 2mm;
+  background: rgba(255, 255, 255, 0.9);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+  caret-color: #1a1a18;
+}
+
+.editor:empty::before {
+  content: '双击写描述';
+  color: rgba(26, 26, 24, 0.38);
+  pointer-events: none;
+}
+
+.editor:focus {
+  outline: 1px solid rgba(20, 20, 20, 0.9);
+  outline-offset: 2mm;
+}

@@ -19,7 +19,6 @@ import { clearProjectCache, measureProject } from './fs/projectCache'
 import { resolveInRoot } from './fs/projectPath'
 import { deleteProject } from './fs/projectDelete'
 import { grantPzfileRoot, revokePzfileRoot } from './fs/pzfile'
-import { getTemplate, listTemplates, patternLookupForTemplate } from './templates/registry'
 import {
   closePrintWindow,
   createPrintWindow,
@@ -114,10 +113,6 @@ export function registerIpcHandlers(): void {
     closePrintWindow()
   })
 
-  handle('template:get', ({ id }) => ({ template: getTemplate(id) ?? null }))
-
-  handle('template:list', () => ({ templates: listTemplates() }))
-
   handle('dialog:pick-project-folder', async () => {
     const picked = await askOpenDialog({
       title: '选择项目文件夹',
@@ -148,7 +143,7 @@ export function registerIpcHandlers(): void {
 
   // 版式声明按文档所用的模板取（D-08）：模板不存在时全部按"未知版式"处理，校验器只告警、不猜槽位数
   handle('project:open', async ({ root }) => {
-    const outcome = await openProject(root, patternLookupForTemplate)
+    const outcome = await openProject(root)
     if (outcome.kind === 'opened') grantPzfileRoot(PZFILE_ROOT_PROJECT, outcome.project.root)
     recordDiagnostic(outcome.kind === 'opened' ? 'info' : 'warn', '打开项目', {
       kind: outcome.kind,

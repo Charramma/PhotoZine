@@ -5,29 +5,51 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type DragEvent,
   type PointerEvent as ReactPointerEvent
 } from 'react'
-import { computeLayout, sameLayout, type LayoutReport } from '@shared/domain/layout/computeLayout'
-import { CSS_PX_PER_MM, DERIVED_TIERS, EDITOR_PREVIEW, PAGE_SIZES } from '@shared/domain/constants'
-import { setPageLocked, setSlotFocus } from '@shared/domain/project/pages'
-import type { PageItem } from '@shared/domain/project/schema'
-import type { Pattern, RectMm } from '@shared/domain/template/schema'
+import {
+  CSS_PX_PER_MM,
+  DERIVED_TIERS,
+  EDITOR_PREVIEW,
+  LAYOUT_FONT_FAMILIES
+} from '@shared/domain/constants'
+import { displayArea, pageFrame, ptToMm } from '@shared/domain/page/geometry'
+import { shootingInfoText } from '@shared/domain/photo/shootingInfo'
+import type {
+  DescriptionElement,
+  PageElement,
+  PhotoElement,
+  ProjectDocument
+} from '@shared/domain/project/schema'
 import { userReason } from '@shared/domain/userError'
-import { MagazineDocumentPage, MagazineFonts } from '@shared/magazine'
+import { descriptionHtmlOf, FreePage, MagazineFonts } from '@shared/magazine'
 import { cancelDerived, ensurePreviews, onDerivedProgress } from '../api/derived'
-import { useTemplate } from '../hooks/useTemplate'
-import { applyDocumentCommand, runAutoLayout, runMovePage, runRemovePage, runSwitchPagePattern } from '../store/documentCommands'
+import { PHOTO_DRAG_MIME } from '../dragTypes'
+import {
+  runAddDescriptionElement,
+  runAddPage,
+  runMoveElement,
+  runMovePage,
+  runPlacePhoto,
+  runRemoveElement,
+  runRemovePage,
+  runResizePhoto,
+  runSetDescription,
+  runSetDescriptionTypography
+} from '../store/documentCommands'
 import { useEditorUi } from '../store/editorUi'
 import { useProjectSession } from '../store/projectSession'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ExportDialog } from './ExportDialog'
+import { PageTextEditor, type PageTextEditorHandle, type TextFormatCommand } from './PageTextEditor'
 import styles from './PreviewPanel.module.css'
 
 /**
- * 页面预览（需求文档 FR-PREVIEW-01/02/03/04）：单页编辑视图，缩放只改 `transform`，
- * 版面本身仍是 `shared/magazine` 的唯一实现 —— 预览与导出因此共用同一份 DOM 与 CSS（D-04）。
+ * 工作区（需求文档 FR-PREVIEW-01…04、FR-LAYOUT-01…05）：单页编辑视图。
+ * 版面来自 `shared/magazine` 的唯一实现，预览与导出共用同一份 DOM 与 CSS（D-04）。
  *
- * 写通路只有一条：裁切视点、锁定、自动排版、换版式全部经 `documentCommands`，
+ * 写通路只有一条：加页、拖照片、移动、缩放、字体、删元素全部经 `documentCommands`，
  * 组件不自己改文档，也不自己拼落盘路径（D-20、AGENTS.md §4.3）。
  */
 
@@ -37,53 +59,14 @@ type PreviewStatus =
   | { kind: 'ready'; failures: number }
   | { kind: 'error'; reason: string }
 
-interface Badge {
-  key: string
-  label: string
-  reason: string
-}
-
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value))
 
-const rectStyle = (rect: RectMm): CSSProperties => ({
+const rectStyle = (rect: { x: number; y: number; w: number; h?: number }): CSSProperties => ({
   left: `${rect.x}mm`,
   top: `${rect.y}mm`,
   width: `${rect.w}mm`,
-  height: `${rect.h}mm`
+  ...(rect.h === undefined ? {} : { height: `${rect.h}mm` })
 })
-
-/** 页角状态（FR-PREVIEW-04）：点一下就把原因说清楚，不让用户对着标记猜 */
-function badgesFor(page: PageItem, pattern: Pattern | undefined, missingIds: readonly string[]): Badge[] {
-  const missing = new Set(missingIds)
-  const badges: Badge[] = []
-  if (page.locked) {
-    badges.push({ key: 'locked', label: '已锁定', reason: '这一页不参与自动排版，位置和内容保持不动' })
-  }
-  if (pattern === undefined) {
-    badges.push({
-      key: 'pattern',
-      label: '版式缺失',
-      reason: `当前模板里找不到版式「${page.patternId}」，请换版式或重新排版`
-    })
-  }
-  const clipped = page.texts.filter((text) => text.overflowApplied === 'clip').length
-  if (clipped > 0) {
-    badges.push({
-      key: 'clip',
-      label: `文字截断 ${clipped} 处`,
-      reason: '本页文字超出容量已截断，导出摘要会列出这些页；可缩短描述或换长文版式'
-    })
-  }
-  const missingOnPage = page.slots.filter((slot) => slot.photoId !== null && missing.has(slot.photoId)).length
-  if (missingOnPage > 0) {
-    badges.push({
-      key: 'missing',
-      label: `照片缺失 ${missingOnPage} 张`,
-      reason: '原图不在项目的 photos/ 里，版面留空框；重新导入这些照片即可恢复'
-    })
-  }
-  return badges
-}
 
 function statusText(status: PreviewStatus): string | null {
   switch (status.kind) {
@@ -98,10 +81,6 @@ function statusText(status: PreviewStatus): string | null {
   }
 }
 
-/**
- * 工具条图标（14px 线性描边）：翻页与缩放的箭头、页面管理的动作。
- * 只在工具条这类高密度区域用图标代替文字，标题与 aria-label 仍写全，鼠标悬停可读。
- */
 const ICON_PATHS = {
   prev: 'M10.4 3.6 6 8l4.4 4.4',
   next: 'M5.6 3.6 10 8l-4.4 4.4',
@@ -112,8 +91,7 @@ const ICON_PATHS = {
   pageUp: 'M8 12.4V4M4.6 7.2 8 3.6l3.4 3.6',
   pageDown: 'M8 3.6V12M4.6 8.8 8 12.4l3.4-3.6',
   remove: 'M4.2 5.6h7.6M6.6 5.6V4.2h2.8v1.4M5.4 5.6l.4 6.8h4.4l.4-6.8',
-  /* 只有"已锁定"才带锁：开锁图标在 14px 下和闭锁几乎分不出来，反而误导 */
-  lock: 'M5.2 7V5.6a2.8 2.8 0 0 1 5.6 0V7M4 7h8v5.4H4z'
+  add: 'M8 4v8M4 8h8'
 } as const
 
 function Icon({ name }: { name: keyof typeof ICON_PATHS }) {
@@ -124,6 +102,8 @@ function Icon({ name }: { name: keyof typeof ICON_PATHS }) {
   )
 }
 
+type PhotoCorner = 'nw' | 'ne' | 'sw' | 'se'
+
 export function PreviewPanel() {
   const session = useProjectSession((state) => state.session)
   const document = session?.document
@@ -131,33 +111,36 @@ export function PreviewPanel() {
   const readOnly = session !== null && session.readOnlyReason !== null
   const writable = session !== null && session.readOnlyReason === null
   const photos = document?.photos ?? []
+  const missingPhotoIds = session?.missingPhotoIds ?? []
 
-  // 版式会话变化时也要重跑补齐，但拖裁切视点会让 `document` 换对象，这里只认照片身份
   const photosRef = useRef(photos)
   photosRef.current = photos
   const photosKey = photos.map((photo) => `${photo.id}:${photo.fileName}`).join('\n')
-  const templateId = document?.layout.templateId
 
-  const { template, error: templateError } = useTemplate(templateId)
   const [previewStatus, setPreviewStatus] = useState<PreviewStatus>({ kind: 'idle' })
   const [imageVersion, setImageVersion] = useState(0)
-
   const [requestedIndex, setRequestedIndex] = useState(0)
-  const [selectedSlot, setSelectedSlot] = useState<number | null>(null)
-  const [focusDraft, setFocusDraft] = useState<{ x: number; y: number } | null>(null)
   const [zoom, setZoom] = useState<number>(EDITOR_PREVIEW.zoom)
   const [jumpValue, setJumpValue] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
   const [confirmRemovePage, setConfirmRemovePage] = useState(false)
-  const [pendingReport, setPendingReport] = useState<LayoutReport | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
+  const [editingElementId, setEditingElementId] = useState<string | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
-  const dragCleanupRef = useRef<(() => void) | null>(null)
+  const gestureCleanupRef = useRef<(() => void) | null>(null)
+  const textEditorRef = useRef<PageTextEditorHandle>(null)
+
+  const selectedElement = useEditorUi((state) => state.selectedElement)
+  const selectElement = useEditorUi((state) => state.selectElement)
+  const clearElementSelection = useEditorUi((state) => state.clearElementSelection)
+  const selectPhoto = useEditorUi((state) => state.selectPhoto)
   const previewIntent = useEditorUi((state) => state.previewIntent)
   const exportRequest = useEditorUi((state) => state.exportRequest)
+  const removeElementRequest = useEditorUi((state) => state.removeElementRequest)
   const cacheEpoch = useEditorUi((state) => state.cacheEpoch)
   const consumedIntentRef = useRef(0)
   const consumedExportRef = useRef(exportRequest)
+  const consumedRemoveRef = useRef(removeElementRequest)
 
   // 预览档按需补齐（FR-PREVIEW-01）：只读会话不生成缓存，进度走事件流
   useEffect(() => {
@@ -186,7 +169,6 @@ export function PreviewPanel() {
           if (result.failures.length > 0) {
             setNotice(`有 ${result.failures.length} 张照片的预览图生成失败：${result.failures[0]?.reason ?? ''}`)
           }
-          // 首轮取图可能已经 404，换一个查询串让浏览器重新取一次
           setImageVersion((version) => version + 1)
         } else if (result.kind === 'refused') {
           setPreviewStatus({ kind: 'error', reason: result.reason })
@@ -204,23 +186,45 @@ export function PreviewPanel() {
     }
   }, [root, readOnly, photosKey, cacheEpoch])
 
-  const pageSizeKey = document?.layout.pageSize ?? 'A4-portrait'
-  const frame = PAGE_SIZES[pageSizeKey]
+  const frame = pageFrame(document?.layout.orientation ?? 'portrait')
+  const area = useMemo(
+    () => displayArea(document?.layout ?? { orientation: 'portrait', marginsMm: { top: 0, right: 0, bottom: 0, left: 0 } }),
+    [document?.layout]
+  )
   const pages = document?.pages ?? []
   const pageCount = pages.length
   const pageIndex = pageCount === 0 ? 0 : Math.min(requestedIndex, pageCount - 1)
   const page = pages[pageIndex]
-  const pattern = template?.patterns.find((candidate) => candidate.id === page?.patternId)
+  const pageId = page?.id
 
-  // 翻页或换版式后旧槽位选择不再成立
+  const selection = page !== undefined && selectedElement?.pageId === page.id ? selectedElement : null
+  const selected = page?.elements.find((element) => element.id === selection?.elementId)
+  const editingElement = editingElementId === null ? undefined : page?.elements.find((element) => element.id === editingElementId)
+
+  // 换页后编辑现场与正在进行的拖拽手势都不再成立
   useEffect(() => {
-    setSelectedSlot(null)
-    setFocusDraft(null)
-    dragCleanupRef.current?.()
-  }, [page?.id])
+    setEditingElementId(null)
+    gestureCleanupRef.current?.()
+  }, [pageId])
 
-  // 组件卸载时把还在窗口上的拖拽监听摘掉
-  useEffect(() => () => dragCleanupRef.current?.(), [])
+  // 选择落在别的页（或页被删空）时，旧选择不再成立；同一页内的选中切换不打断就地编辑
+  useEffect(() => {
+    if (pageId === undefined) clearElementSelection()
+    else if (selectedElement !== null && selectedElement.pageId !== pageId) clearElementSelection()
+  }, [pageId, selectedElement, clearElementSelection])
+
+  useEffect(() => () => gestureCleanupRef.current?.(), [])
+
+  useEffect(() => {
+    if (editingElementId === null) return
+    const frameId = requestAnimationFrame(() => textEditorRef.current?.focus())
+    return () => cancelAnimationFrame(frameId)
+  }, [editingElementId])
+
+  useEffect(() => {
+    if (editingElementId === null) return
+    if (selection?.elementId !== editingElementId) setEditingElementId(null)
+  }, [editingElementId, selection?.elementId])
 
   const fitToWindow = useCallback(() => {
     const stage = stageRef.current
@@ -246,7 +250,6 @@ export function PreviewPanel() {
     [pageCount]
   )
 
-  // 键位表的翻页/缩放意图（`←/→`、`Ctrl+ +/-`）：消费后记下序号，重复渲染不会重放
   useEffect(() => {
     if (previewIntent === null || previewIntent.seq === consumedIntentRef.current) return
     consumedIntentRef.current = previewIntent.seq
@@ -263,12 +266,23 @@ export function PreviewPanel() {
     }
   }, [previewIntent, gotoPage, pageIndex])
 
-  // `Ctrl+E` 与顶栏按钮共用同一个导出对话框；只读会话不打开
   useEffect(() => {
     if (exportRequest === consumedExportRef.current) return
     consumedExportRef.current = exportRequest
     if (writable) setExportOpen(true)
   }, [exportRequest, writable])
+
+  // `Delete` 先删版面元素；没有元素选中时才轮到素材区照片（键位表只发意图）
+  useEffect(() => {
+    if (removeElementRequest === consumedRemoveRef.current) return
+    consumedRemoveRef.current = removeElementRequest
+    if (selectedElement === null) return
+    if (runRemoveElement(selectedElement.pageId, selectedElement.elementId)) {
+      clearElementSelection()
+      setEditingElementId(null)
+      setNotice('已从本页删除该元素，可 Ctrl+Z 撤销')
+    }
+  }, [removeElementRequest, selectedElement, clearElementSelection])
 
   const jumpToPage = useCallback(() => {
     const target = Number(jumpValue)
@@ -277,54 +291,121 @@ export function PreviewPanel() {
     setJumpValue('')
   }, [gotoPage, jumpValue])
 
-  const startDrag = useCallback(
-    (event: ReactPointerEvent<HTMLElement>, slotIndex: number) => {
+  const areaElement = (): HTMLElement | null =>
+    stageRef.current?.querySelector<HTMLElement>('[data-pz-display-area]') ?? null
+
+  const pxPerMm = useCallback((): number => {
+    const element = areaElement()
+    if (element === null || area.w <= 0) return CSS_PX_PER_MM
+    const width = element.getBoundingClientRect().width
+    return width > 0 ? width / area.w : CSS_PX_PER_MM
+  }, [area.w])
+
+  const clearWorkspaceSelection = useCallback(() => {
+    setEditingElementId(null)
+    clearElementSelection()
+    selectPhoto(null)
+  }, [clearElementSelection, selectPhoto])
+
+  const startMove = useCallback(
+    (event: ReactPointerEvent<HTMLElement>, element: PageElement) => {
       event.stopPropagation()
       if (page === undefined) return
-      const box = event.currentTarget.parentElement?.getBoundingClientRect()
-      if (box === undefined) return
+      selectElement(page.id, element.id)
+      if (!writable || editingElementId !== null) return
 
-      const pageId = page.id
-      const commit = (clientX: number, clientY: number): void => {
-        const focus = {
-          x: clamp((clientX - box.left) / box.width, 0, 1),
-          y: clamp((clientY - box.top) / box.height, 0, 1)
-        }
-        setFocusDraft(focus)
-        applyDocumentCommand((current) => setSlotFocus(current, pageId, slotIndex, focus), {
-          label: '调整裁切',
-          // 拖动过程每帧都写回，合并成一步；换页或换槽位就是另一步
-          mergeKey: `focus:${pageId}:${slotIndex}`
-        })
+      const startX = event.clientX
+      const startY = event.clientY
+      const originX = element.rect.x
+      const originY = element.rect.y
+      const scale = pxPerMm()
+      let moved = false
+      const move = (moveEvent: PointerEvent): void => {
+        const dx = (moveEvent.clientX - startX) / scale
+        const dy = (moveEvent.clientY - startY) / scale
+        if (!moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return
+        moved = true
+        runMoveElement(
+          page.id,
+          element.id,
+          { x: originX + dx, y: originY + dy },
+          `move:${page.id}:${element.id}`
+        )
       }
-
-      setSelectedSlot(slotIndex)
-      commit(event.clientX, event.clientY)
-
-      const move = (moveEvent: PointerEvent): void => commit(moveEvent.clientX, moveEvent.clientY)
       const finish = (): void => {
         window.removeEventListener('pointermove', move)
         window.removeEventListener('pointerup', finish)
         window.removeEventListener('pointercancel', finish)
-        dragCleanupRef.current = null
-        setFocusDraft(null)
+        gestureCleanupRef.current = null
       }
-      dragCleanupRef.current = finish
+      gestureCleanupRef.current = finish
       window.addEventListener('pointermove', move)
       window.addEventListener('pointerup', finish)
       window.addEventListener('pointercancel', finish)
     },
-    [page]
+    [editingElementId, page, pxPerMm, selectElement, writable]
   )
 
-  const toggleLock = useCallback(() => {
-    if (page === undefined) return
-    applyDocumentCommand((current) => setPageLocked(current, page.id, !page.locked), {
-      label: page.locked ? '解锁页面' : '锁定页面'
-    })
-  }, [page])
+  const startResize = useCallback(
+    (event: ReactPointerEvent<HTMLElement>, element: PhotoElement, corner: PhotoCorner) => {
+      event.stopPropagation()
+      event.preventDefault()
+      if (page === undefined || document === undefined) return
+      selectElement(page.id, element.id)
+      if (!writable) return
 
-  /** 页面管理（FR-LAYOUT-05）：移动后让视图跟着被移动的这一页走 */
+      const photo = document.photos.find((candidate) => candidate.id === element.photoId)
+      const aspect = photo?.aspect ?? 1
+      const startX = event.clientX
+      const origin = element.rect
+      const scale = pxPerMm()
+
+      const move = (moveEvent: PointerEvent): void => {
+        const dx = (moveEvent.clientX - startX) / scale
+        // 角手柄按水平位移求宽度：高度由照片宽高比派生，纵向只影响上下锚点
+        let width = corner === 'sw' || corner === 'nw' ? origin.w - dx : origin.w + dx
+        width = Math.max(20, width)
+        const height = width / aspect
+        const x = corner === 'sw' || corner === 'nw' ? origin.x + origin.w - width : origin.x
+        const y = corner === 'ne' || corner === 'nw' ? origin.y + origin.h - height : origin.y
+        runResizePhoto(page.id, element.id, { x, y, w: width }, `resize:${page.id}:${element.id}`)
+      }
+      const finish = (): void => {
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', finish)
+        window.removeEventListener('pointercancel', finish)
+        gestureCleanupRef.current = null
+      }
+      gestureCleanupRef.current = finish
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', finish)
+      window.addEventListener('pointercancel', finish)
+    },
+    [document, page, pxPerMm, selectElement, writable]
+  )
+
+  const enterEditing = useCallback(
+    (element: PageElement) => {
+      if (page === undefined || element.kind !== 'description') return
+      selectElement(page.id, element.id)
+      setEditingElementId(element.id)
+      setNotice(null)
+    },
+    [page, selectElement]
+  )
+
+  const addPage = useCallback(() => {
+    const outcome = runAddPage()
+    if (outcome.kind === 'applied') {
+      setRequestedIndex(pages.length)
+      clearElementSelection()
+      setEditingElementId(null)
+      setNotice('已新增空白页，把照片拖进来开始排版')
+    } else {
+      setNotice(outcome.reason)
+    }
+  }, [clearElementSelection, pages.length])
+
   const moveCurrentPage = useCallback(
     (delta: -1 | 1) => {
       if (page === undefined) return
@@ -339,110 +420,95 @@ export function PreviewPanel() {
     setConfirmRemovePage(false)
     if (page === undefined) return
     if (runRemovePage(page.id)) {
+      setEditingElementId(null)
       setNotice('已删除本页；照片仍留在项目里，可以用 Ctrl+Z 撤销')
     }
   }, [page])
 
-  const requestAutoLayout = useCallback(() => {
-    if (document === undefined || template === null) return
-    const plan = computeLayout(document, template)
-    if (plan.report.blocker !== null) {
-      setNotice(plan.report.blocker)
-      return
-    }
-    // 已经就是当前顺序的排版结果时不弹确认框，免得用户确认了一件不会发生的事
-    if (sameLayout(document, plan.pages)) {
-      setNotice('版面已经是当前顺序的排版结果')
-      return
-    }
-    setPendingReport(plan.report)
-  }, [document, template])
-
-  const applyAutoLayout = useCallback(() => {
-    setPendingReport(null)
-    if (template === null) return
-    const outcome = runAutoLayout(template)
-    if (outcome.kind === 'applied') {
-      const { pages: laidPages, clippedPageCount } = outcome.report
-      setNotice(
-        clippedPageCount > 0
-          ? `已排成 ${laidPages.length} 页，其中 ${clippedPageCount} 页有文字截断，需逐页处理`
-          : `已排成 ${laidPages.length} 页`
-      )
-      setRequestedIndex(0)
-    } else if (outcome.kind === 'unchanged') {
-      setNotice('版面已经是当前顺序的排版结果')
-    } else {
-      setNotice(outcome.reason)
-    }
-  }, [template])
-
-  const switchPattern = useCallback(
-    (nextPatternId: string) => {
-      if (nextPatternId === '' || page === undefined || template === null) return
-      const name = template.patterns.find((candidate) => candidate.id === nextPatternId)?.name ?? nextPatternId
-      const result = runSwitchPagePattern(page.id, nextPatternId, template)
-      if (result.ok) {
-        setNotice(
-          result.displacedPhotoIds.length > 0
-            ? `已换成「${name}」，${result.displacedPhotoIds.length} 张照片回到序列重排，本页已锁定`
-            : `已换成「${name}」，本页已锁定`
-        )
-      } else {
-        setNotice(result.reason)
+  const handleDrop = useCallback(
+    (event: DragEvent<HTMLElement>) => {
+      event.preventDefault()
+      if (page === undefined || !writable) return
+      const photoId = event.dataTransfer.getData(PHOTO_DRAG_MIME)
+      if (photoId === '') return
+      const box = areaElement()?.getBoundingClientRect()
+      if (box === undefined) return
+      const scale = pxPerMm()
+      const center = { x: (event.clientX - box.left) / scale, y: (event.clientY - box.top) / scale }
+      if (runPlacePhoto(page.id, photoId, center)) {
+        setNotice('照片已放入本页，可拖动位置、拉角缩放')
       }
     },
-    [page, template]
+    [page, pxPerMm, writable]
   )
 
-  const badges = useMemo(
-    () => (page === undefined ? [] : badgesFor(page, pattern, session?.missingPhotoIds ?? [])),
-    [page, pattern, session?.missingPhotoIds]
-  )
+  const applyTextFormat = (command: TextFormatCommand) => {
+    textEditorRef.current?.format(command)
+  }
 
-  const switchOptions = useMemo(() => {
-    if (template === null || page === undefined || pattern === undefined || pattern.role === 'cover') return []
-    return template.patterns.filter(
-      (candidate) =>
-        candidate.pageSize === pageSizeKey && candidate.role !== 'cover' && candidate.id !== page.patternId
-    )
-  }, [template, page, pattern, pageSizeKey])
+  const insertShootingInfo = () => {
+    if (selected?.kind !== 'description' || document === undefined) return
+    const photo = document.photos.find((candidate) => candidate.id === selected.photoId)
+    const text = photo === undefined ? null : shootingInfoText(photo)
+    if (text === null) return
+    if (textEditorRef.current?.insertText(text) === false) {
+      setNotice('插入拍摄信息会让描述超过字数上限，请先删减一些文字')
+    }
+  }
+
+  const frameStyle = {
+    '--pz-page-w': `${frame.widthMm}mm`,
+    '--pz-page-h': `${frame.heightMm}mm`,
+    '--pz-preview-zoom': zoom
+  } as CSSProperties
 
   const status = statusText(previewStatus)
+  const missingOnPage =
+    page === undefined
+      ? 0
+      : new Set(
+          page.elements
+            .filter((element) => missingPhotoIds.includes(element.photoId))
+            .map((element) => element.photoId)
+        ).size
+
   const overlay =
-    pattern === undefined || page === undefined ? null : (
-      <div className={styles.slotLayer}>
-        {pattern.slots.map((spec, index) => {
-          const slot = page.slots[index]
-          const selected = selectedSlot === index
-          const focus = selected && focusDraft !== null ? focusDraft : slot?.focus
-          return (
-            <div
-              key={index}
-              role="button"
-              tabIndex={0}
-              aria-label={`第 ${index + 1} 个图位`}
-              aria-pressed={selected}
-              className={selected ? `${styles.slotBox} ${styles.slotSelected}` : styles.slotBox}
-              style={rectStyle(spec.rect)}
-              data-smoke={`preview-slot-${index}`}
-              onPointerDown={() => setSelectedSlot(index)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') setSelectedSlot(index)
+    page === undefined || document === undefined ? null : (
+      <div className={styles.editorLayer}>
+        <div className={styles.canvasBackdrop} onPointerDown={clearWorkspaceSelection} data-smoke="preview-canvas" />
+        <div className={styles.guide} aria-hidden="true" />
+        {page.elements.map((element) =>
+          element.id === editingElementId ? null : (
+            <ElementBox
+              key={element.id}
+              document={document}
+              element={element}
+              selected={selection?.elementId === element.id}
+              writable={writable}
+              onPointerDown={(event) => startMove(event, element)}
+              onDoubleClick={() => enterEditing(element)}
+              onResize={(event, corner) => {
+                if (element.kind === 'photo') startResize(event, element, corner)
               }}
-            >
-              {selected && focus !== undefined ? (
-                <span
-                  className={styles.focusHandle}
-                  style={{ left: `${focus.x * 100}%`, top: `${focus.y * 100}%` }}
-                  title="拖动调整裁切视点"
-                  data-smoke="preview-focus-handle"
-                  onPointerDown={writable ? (event) => startDrag(event, index) : undefined}
-                />
-              ) : null}
-            </div>
+            />
           )
-        })}
+        )}
+        {editingElement !== undefined && editingElement.kind === 'description' && document !== undefined && (
+          <PageTextEditor
+            ref={textEditorRef}
+            elementId={editingElement.id}
+            description={document.photos.find((photo) => photo.id === editingElement.photoId)?.description ?? { blocks: [] }}
+            rect={editingElement.rect}
+            fontFamily={editingElement.fontFamily}
+            fontSizePt={editingElement.fontSizePt}
+            writable={writable}
+            onCommit={(next) => {
+              runSetDescription(editingElement.photoId, next)
+            }}
+            onDone={() => setEditingElementId(null)}
+            onOverflow={setNotice}
+          />
+        )}
       </div>
     )
 
@@ -453,47 +519,16 @@ export function PreviewPanel() {
           <button
             type="button"
             className={`${styles.action} ${styles.strongAction}`}
-            onClick={requestAutoLayout}
-            disabled={!writable || template === null || photos.length === 0}
-            data-smoke="preview-auto-layout"
+            onClick={addPage}
+            disabled={!writable}
+            data-smoke="preview-add-page"
           >
-            自动排版
+            <Icon name="add" />
+            新增页面
           </button>
-          {switchOptions.length > 0 && (
-            <select
-              className={styles.switch}
-              value=""
-              onChange={(event) => switchPattern(event.target.value)}
-              disabled={!writable}
-              data-smoke="preview-switch-pattern"
-            >
-              <option value="">换版式…</option>
-              {switchOptions.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
-                  {candidate.name}
-                </option>
-              ))}
-            </select>
-          )}
 
           <span className={styles.divider} aria-hidden="true" />
 
-          {page !== undefined && (
-            <button
-              type="button"
-              className={`${styles.action} ${page.locked ? styles.locked : ''}`}
-              onClick={toggleLock}
-              disabled={!writable}
-              aria-pressed={page.locked}
-              title={
-                page.locked ? '已锁定：这一页不参与自动排版，点击解除' : '锁定这一页，让它不参与自动排版'
-              }
-              data-smoke="preview-lock"
-            >
-              {page.locked && <Icon name="lock" />}
-              {page.locked ? '已锁定' : '锁定本页'}
-            </button>
-          )}
           {page !== undefined && (
             <>
               <button
@@ -537,13 +572,124 @@ export function PreviewPanel() {
               type="button"
               className={`${styles.action} ${styles.primary}`}
               onClick={() => setExportOpen(true)}
-              disabled={!writable || template === null || pageCount === 0}
+              disabled={!writable || pageCount === 0}
               data-smoke="export-open"
             >
               导出 PDF
             </button>
           </div>
         </div>
+
+        {selected !== undefined && page !== undefined && (
+          <div className={styles.formatBar} data-smoke="preview-element-tools">
+            <span className={styles.elementLabel}>
+              {selected.kind === 'photo' ? '照片' : '描述'}
+              {selected.kind === 'description' && editingElementId !== selected.id ? '（双击编辑）' : ''}
+            </span>
+            {selected.kind === 'description' && (
+              <>
+                <select
+                  className={styles.switch}
+                  value={selected.fontFamily}
+                  disabled={!writable}
+                  aria-label="描述字体"
+                  onChange={(event) =>
+                    runSetDescriptionTypography(page.id, selected.id, {
+                      fontFamily: event.target.value as DescriptionElement['fontFamily']
+                    })
+                  }
+                  data-smoke="preview-font-family"
+                >
+                  {LAYOUT_FONT_FAMILIES.map((family) => (
+                    <option key={family} value={family}>
+                      {family}
+                    </option>
+                  ))}
+                </select>
+                <label className={styles.sizeField}>
+                  字号
+                  <input
+                    type="number"
+                    min={6}
+                    max={36}
+                    value={selected.fontSizePt}
+                    disabled={!writable}
+                    onChange={(event) =>
+                      runSetDescriptionTypography(page.id, selected.id, {
+                        fontSizePt: Number(event.target.value)
+                      })
+                    }
+                    data-smoke="preview-font-size"
+                  />
+                  pt
+                </label>
+                <div className={styles.group} role="group" aria-label="文字样式">
+                  {(
+                    [
+                      ['bold', '加粗'],
+                      ['italic', '斜体'],
+                      ['justifyLeft', '左对齐'],
+                      ['justifyCenter', '居中'],
+                      ['justifyRight', '右对齐']
+                    ] as const
+                  ).map(([command, label]) => (
+                    <button
+                      key={command}
+                      type="button"
+                      className={styles.action}
+                      disabled={!writable || editingElementId !== selected.id}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => applyTextFormat(command)}
+                      data-smoke={`preview-text-${command}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className={styles.action}
+                  disabled={!writable || editingElementId !== selected.id}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={insertShootingInfo}
+                  data-smoke="preview-insert-shooting"
+                >
+                  插入拍摄信息
+                </button>
+              </>
+            )}
+            {selected.kind === 'photo' &&
+              !page.elements.some(
+                (element) => element.kind === 'description' && element.photoId === selected.photoId
+              ) && (
+                <button
+                  type="button"
+                  className={styles.action}
+                  disabled={!writable}
+                  onClick={() => runAddDescriptionElement(page.id, selected.photoId)}
+                  data-smoke="preview-add-description"
+                >
+                  添加描述
+                </button>
+              )}
+            <button
+              type="button"
+              className={`${styles.action} ${styles.danger}`}
+              disabled={!writable}
+              onClick={() => {
+                if (page === undefined) return
+                if (runRemoveElement(page.id, selected.id)) {
+                  clearElementSelection()
+                  setEditingElementId(null)
+                  setNotice('已从本页删除该元素，可 Ctrl+Z 撤销')
+                }
+              }}
+              data-smoke="preview-remove-element"
+            >
+              删除元素
+            </button>
+          </div>
+        )}
 
         {status !== null && (
           <span className={styles.status} data-smoke="preview-status">
@@ -559,20 +705,15 @@ export function PreviewPanel() {
         )}
       </div>
 
-      {badges.length > 0 && (
+      {missingOnPage > 0 && (
         <div className={styles.badges}>
-          {badges.map((badge) => (
-            <button
-              key={badge.key}
-              type="button"
-              className={styles.badge}
-              title={badge.reason}
-              onClick={() => setNotice(badge.reason)}
-              data-smoke={`preview-badge-${badge.key}`}
-            >
-              {badge.label}
-            </button>
-          ))}
+          <button
+            type="button"
+            className={styles.badge}
+            onClick={() => setNotice('原图不在项目的 photos/ 里，版面留空框；重新导入这些照片即可恢复')}
+          >
+            {`照片缺失 ${missingOnPage} 张`}
+          </button>
         </div>
       )}
 
@@ -582,37 +723,41 @@ export function PreviewPanel() {
         </p>
       )}
 
-      <div className={styles.stage} ref={stageRef} data-smoke="preview-stage">
+      <div
+        className={styles.stage}
+        ref={stageRef}
+        onPointerDown={clearWorkspaceSelection}
+        onDragOver={(event) => {
+          if (writable) event.preventDefault()
+        }}
+        onDrop={handleDrop}
+        data-smoke="preview-stage"
+      >
         {session === null ? (
           <p className={styles.hint}>先打开项目文件夹</p>
-        ) : templateError !== null ? (
-          <p className={styles.error}>{templateError}</p>
-        ) : template === null ? (
-          <p className={styles.hint}>正在读取模板</p>
+        ) : document === undefined ? (
+          <p className={styles.hint}>正在读取项目</p>
         ) : pageCount === 0 ? (
-          <p className={styles.hint}>还没有页面，点上方「自动排版」生成初稿</p>
-        ) : page === undefined || document === undefined ? (
-          <p className={styles.hint}>这一页不存在，可能刚被重排，请翻页</p>
+          <div className={styles.hint}>
+            <p>还没有页面。</p>
+            <p>点上方「新增页面」，再把左边的照片拖进来开始排版。</p>
+          </div>
+        ) : page === undefined ? (
+          <p className={styles.hint}>这一页不存在，可能刚被删除，请翻页</p>
         ) : (
           <div
             className={styles.scaler}
-            style={
-              {
-                '--pz-page-w': `${frame.widthMm}mm`,
-                '--pz-page-h': `${frame.heightMm}mm`,
-                '--pz-preview-zoom': zoom
-              } as CSSProperties
-            }
+            style={frameStyle}
             data-smoke="preview-page"
           >
             <div className={styles.scaled}>
-              <MagazineDocumentPage
-                template={template}
+              <FreePage
                 document={document}
                 page={page}
                 pageNumber={pageIndex + 1}
                 imageDir={DERIVED_TIERS.preview}
                 imageVersion={imageVersion}
+                hiddenElementIds={editingElementId === null ? undefined : new Set([editingElementId])}
                 overlay={overlay}
               />
             </div>
@@ -620,10 +765,6 @@ export function PreviewPanel() {
         )}
       </div>
 
-      {/*
-        页脚只放"看"的操作：翻页居中（上面是页面本身，翻页就该在页面下方），缩放靠右。
-        顶部工具条因此只剩"改文档"的动作，两栏各管一件事。
-      */}
       <div className={styles.footer}>
         <div className={styles.pager}>
           <div className={styles.segmented}>
@@ -735,51 +876,96 @@ export function PreviewPanel() {
         </div>
       </div>
 
-      {template !== null && <MagazineFonts fonts={template.fonts} />}
+      <MagazineFonts />
 
-      {template !== null && (
-        <ExportDialog open={exportOpen} template={template} onClose={() => setExportOpen(false)} />
-      )}
-
-      <ConfirmDialog
-        open={pendingReport !== null}
-        title="自动排版会重排页面"
-        description={
-          pendingReport === null ? null : (
-            <>
-              <p>
-                {`将按当前顺序排成 ${pendingReport.pages.length} 页`}
-                {pendingReport.lockedPreserved > 0
-                  ? `，其中 ${pendingReport.lockedPreserved} 页已锁定、保持不动。`
-                  : '。'}
-                可以用 Ctrl+Z 撤销这次改动。
-              </p>
-              {pendingReport.clippedPageCount > 0 && (
-                <p>{`有 ${pendingReport.clippedPageCount} 页的文字会超出容量被截断，排版后请逐页处理。`}</p>
-              )}
-              {pendingReport.unplacedPhotoIds.length > 0 && (
-                <p>{`有 ${pendingReport.unplacedPhotoIds.length} 张照片排不进版面，请减少照片或换模板。`}</p>
-              )}
-            </>
-          )
-        }
-        confirmLabel="开始排版"
-        onConfirm={applyAutoLayout}
-        onCancel={() => setPendingReport(null)}
-      />
+      <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
 
       <ConfirmDialog
         open={confirmRemovePage}
-        title="删除这一页"
-        description={
-          <p>
-            {`第 ${pageIndex + 1} 页将从杂志里移除；页上的照片仍留在项目里，可以重新排版或换页放置。可以用 Ctrl+Z 撤销这次删除。`}
-          </p>
-        }
-        confirmLabel="删除"
+        title="删除这一页？"
+        description="页面上的照片与描述仍留在素材区，之后可以重新拖回版面。可以用 Ctrl+Z 撤销。"
+        confirmLabel="删除本页"
         onConfirm={removeCurrentPage}
         onCancel={() => setConfirmRemovePage(false)}
       />
     </section>
+  )
+}
+
+interface ElementBoxProps {
+  document: ProjectDocument
+  element: PageElement
+  selected: boolean
+  writable: boolean
+  onPointerDown(event: ReactPointerEvent<HTMLElement>): void
+  onDoubleClick(): void
+  onResize(event: ReactPointerEvent<HTMLElement>, corner: PhotoCorner): void
+}
+
+/** 版面元素的编辑器叠加层：照片给四角手柄，描述给可命中的文字镜像与双击入口 */
+function ElementBox(props: ElementBoxProps) {
+  const { document, element, selected, writable, onPointerDown, onDoubleClick, onResize } = props
+  const className = `${styles.elementBox} ${selected ? styles.elementSelected : ''}`
+
+  if (element.kind === 'photo') {
+    return (
+      <div
+        className={`${className} ${styles.photoBox}`}
+        style={rectStyle(element.rect)}
+        role="button"
+        tabIndex={0}
+        aria-label="照片元素"
+        aria-pressed={selected}
+        onPointerDown={onPointerDown}
+        data-smoke="preview-element"
+        data-element-kind="photo"
+      >
+        {selected && writable && (
+          <>
+            {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+              <span
+                key={corner}
+                className={`${styles.handle} ${styles[`handle${corner.toUpperCase()}`]}`}
+                title="拖动角点等比缩放"
+                data-smoke={`preview-handle-${corner}`}
+                onPointerDown={(event) => onResize(event, corner)}
+              />
+            ))}
+          </>
+        )}
+      </div>
+    )
+  }
+
+  const html = descriptionHtmlOf(document, element.photoId)
+  return (
+    <div
+      className={`${className} ${styles.textBox}`}
+      style={rectStyle(element.rect)}
+      role="button"
+      tabIndex={0}
+      aria-label="描述元素"
+      aria-pressed={selected}
+      onPointerDown={onPointerDown}
+      onDoubleClick={onDoubleClick}
+      data-smoke="preview-element"
+      data-element-kind="description"
+    >
+      {html === '' ? (
+        <span className={styles.textPlaceholder} style={{ fontSize: `${ptToMm(element.fontSizePt)}mm` }}>
+          双击写描述
+        </span>
+      ) : (
+        <div
+          className={styles.textMirror}
+          style={{
+            fontFamily: `"${element.fontFamily}"`,
+            fontSize: `${ptToMm(element.fontSizePt)}mm`,
+            lineHeight: 1.6
+          }}
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      )}
+    </div>
   )
 }

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EXPORT_QUALITY, EXPORT_QUALITY_LABELS, type ExportQuality } from '@shared/domain/constants'
 import { pdfMetadata } from '@shared/domain/export/metadata'
 import { summarizeExport, type ExportSummary } from '@shared/domain/export/summary'
-import type { Template } from '@shared/domain/template/schema'
 import { userReason } from '@shared/domain/userError'
 import type { ExportResult } from '@shared/ipc/contract'
 import {
@@ -14,13 +13,14 @@ import {
   revealLastExport,
   startExport
 } from '../api/export'
-import { runSetExportSettings, runSetShowPageNumbers } from '../store/documentCommands'
+import { runSetExportSettings } from '../store/documentCommands'
 import { useProjectSession } from '../store/projectSession'
 import styles from './ExportDialog.module.css'
 
 /**
- * 导出对话框（需求文档 FR-EXPORT-01/03/04）：摘要与警告全部从文档派生，
- * 画质/含封面/页码经 `documentCommands` 改文档（SSOT），进度走事件流，取消用 `AbortSignal`。
+ * 导出对话框（需求文档 FR-EXPORT-01/03/04）：摘要、元数据与警告全部从文档派生，
+ * 画质经 `documentCommands` 改文档（SSOT），进度走事件流，取消用 `AbortSignal`。
+ * 页码属于页面设置，在信息区修改；这里不再重复一份开关。
  */
 
 type Phase =
@@ -43,11 +43,10 @@ const formatMb = (bytes: number): string => `${(bytes / 1024 / 1024).toFixed(1)}
 
 interface ExportDialogProps {
   open: boolean
-  template: Template
   onClose: () => void
 }
 
-export function ExportDialog({ open, template, onClose }: ExportDialogProps) {
+export function ExportDialog({ open, onClose }: ExportDialogProps) {
   const session = useProjectSession((state) => state.session)
   const document = session?.document
   const root = session?.root ?? null
@@ -100,19 +99,11 @@ export function ExportDialog({ open, template, onClose }: ExportDialogProps) {
 
   const summary = useMemo<ExportSummary | null>(() => {
     if (document === undefined) return null
-    return summarizeExport(document, template, session?.missingPhotoIds ?? [])
-  }, [document, template, session?.missingPhotoIds])
+    return summarizeExport(document, session?.missingPhotoIds ?? [])
+  }, [document, session?.missingPhotoIds])
 
   // 与主进程写进 PDF 的那一份同源（FR-EXPORT-05），导出前就能确认实际会写什么
   const metadata = useMemo(() => (document === undefined ? null : pdfMetadata(document)), [document])
-
-  const pages = document?.pages ?? []
-  const hasCover = pages.some(
-    (page) => template.patterns.find((pattern) => pattern.id === page.patternId)?.role === 'cover'
-  )
-  const coverPages = pages.filter(
-    (page) => template.patterns.find((pattern) => pattern.id === page.patternId)?.role === 'cover'
-  )
 
   const choosePath = useCallback(async () => {
     if (target === null) return
@@ -195,30 +186,6 @@ export function ExportDialog({ open, template, onClose }: ExportDialogProps) {
                   </option>
                 ))}
               </select>
-            </label>
-
-            {hasCover && (
-              <label className={styles.check}>
-                <input
-                  type="checkbox"
-                  checked={document.export.includeCover}
-                  disabled={working || readOnly}
-                  onChange={(event) => runSetExportSettings({ includeCover: event.target.checked })}
-                  data-smoke="export-include-cover"
-                />
-                包含封面页（{coverPages.length} 页）
-              </label>
-            )}
-
-            <label className={styles.check}>
-              <input
-                type="checkbox"
-                checked={document.layout.showPageNumbers}
-                disabled={working || readOnly}
-                onChange={(event) => runSetShowPageNumbers(event.target.checked)}
-                data-smoke="export-page-numbers"
-              />
-              显示页码
             </label>
           </div>
 

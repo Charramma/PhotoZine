@@ -49,22 +49,21 @@ describe('project.json 契约（形状）', () => {
     expect(photoSchema.safeParse({ ...makePhoto(0), hash: 'nope' }).success).toBe(false)
   })
 
-  it('页面尺寸只接受预设档位', () => {
-    expect(projectDocumentSchema.safeParse({ ...makeDocument(), layout: { ...makeDocument().layout, pageSize: 'B5' } })
-      .success).toBe(false)
+  it('纸张朝向只接受纵向/横向', () => {
+    expect(
+      projectDocumentSchema.safeParse({ ...makeDocument(), layout: { ...makeDocument().layout, orientation: 'B5' } })
+        .success
+    ).toBe(false)
   })
 
-  it('裁切视点与宽高比越界不在形状层报错，交给不变式自动修复', () => {
+  it('元素尺寸越界不在形状层报错，交给不变式自动修复', () => {
     expect(
       projectDocumentSchema.safeParse({
         ...makeDocument(),
         pages: [
           {
             id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-            patternId: 'cover',
-            locked: false,
-            slots: [{ photoId: null, focus: { x: 1.8, y: -0.4 } }],
-            texts: []
+            elements: [{ id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', kind: 'photo', photoId: makePhoto(0).id, rect: { x: 9999, y: 0, w: 20, h: 10 } }]
           }
         ]
       }).success

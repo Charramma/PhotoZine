@@ -1,14 +1,13 @@
 import { access, mkdir, open, readFile, rename, rm, stat, statfs } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { z, type ZodError } from 'zod'
+import type { ZodError } from 'zod'
 import { PROJECT_CREATE, PROJECT_DIRS, PROJECT_FILES, PROJECT_NAME_MAX_LENGTH } from '@shared/domain/constants'
 import { createEmptyDocument } from '@shared/domain/project/defaults'
-import { validateProject, type Issue, type PatternLookup, type PatternLookupForTemplate } from '@shared/domain/project/invariants'
+import { validateProject, type Issue } from '@shared/domain/project/invariants'
 import { migrateProject, projectMigrations } from '@shared/domain/project/migrate'
 import {
   forwardCompatibleDocumentSchema,
-  layoutSchema,
   projectDocumentSchema,
   projectNameSchema,
   type FutureProjectDocument,
@@ -63,20 +62,8 @@ type Interpretation =
   | { kind: 'newer'; version: number; document: FutureProjectDocument }
   | { kind: 'rejected'; errors: Issue[] }
 
-/**
- * 只为取出 `layout.templateId`：版式声明按模板分别取（D-08）。
- * 取不到就交空串，让所有 patternId 都按"未知版式"处理（I-08 只告警、不猜槽位数）——
- * 文档本身的形状问题由 `validateProject` 统一报告，这里不复制一份校验。
- */
-const layoutProbe = z.object({ layout: layoutSchema })
-
-function templateIdOf(document: unknown): string {
-  const probed = layoutProbe.safeParse(document)
-  return probed.success ? probed.data.layout.templateId : ''
-}
-
 /** 单个来源文本的判读：迁移 → 形状 → 不变式 */
-function interpret(rawText: string, lookupForTemplate: PatternLookupForTemplate): Interpretation {
+function interpret(rawText: string): Interpretation {
   let json: unknown
   try {
     json = JSON.parse(rawText)
@@ -116,8 +103,7 @@ function interpret(rawText: string, lookupForTemplate: PatternLookupForTemplate)
     return { kind: 'newer', version: migration.version, document: forward.data }
   }
 
-  const lookupPattern: PatternLookup = lookupForTemplate(templateIdOf(migration.document))
-  const report = validateProject(migration.document, lookupPattern)
+  const report = validateProject(migration.document)
   if (report.status === 'invalid' || report.document === null) {
     return { kind: 'rejected', errors: report.errors }
   }
@@ -143,7 +129,7 @@ type DiskRead =
   | Extract<OpenOutcome, { kind: 'corrupt' }>
 
 /** 主文件判读失败时回退备份。打开过程只读不写，损坏文本留到下次保存再另存 */
-async function readFromDisk(root: string, lookupForTemplate: PatternLookupForTemplate): Promise<DiskRead> {
+async function readFromDisk(root: string): Promise<DiskRead> {
   const dataFile = projectPath(root, PROJECT_FILES.data)
   const backupFile = projectPath(root, PROJECT_FILES.backup)
 
@@ -152,7 +138,7 @@ async function readFromDisk(root: string, lookupForTemplate: PatternLookupForTem
     return { kind: 'corrupt', errors: [{ path: '', message: `${PROJECT_FILES.data} 无法读取` }], inspected: [dataFile] }
   }
   const dataMtimeMs = (await stat(dataFile).catch(() => null))?.mtimeMs ?? 0
-  const primary = interpret(primaryText, lookupForTemplate)
+  const primary = interpret(primaryText)
   if (primary.kind === 'newer') return primary
   if (primary.kind === 'loaded') {
     return { ...primary, diskMtimeMs: dataMtimeMs, diskState: 'valid' }
@@ -162,7 +148,7 @@ async function readFromDisk(root: string, lookupForTemplate: PatternLookupForTem
   if (backupText === null) {
     return { kind: 'corrupt', errors: primary.errors, inspected: [dataFile] }
   }
-  const fromBackup = interpret(backupText, lookupForTemplate)
+  const fromBackup = interpret(backupText)
   if (fromBackup.kind === 'newer') return fromBackup
   if (fromBackup.kind !== 'loaded') {
     return { kind: 'corrupt', errors: fromBackup.errors, inspected: [dataFile, backupFile] }
@@ -182,7 +168,7 @@ async function readFromDisk(root: string, lookupForTemplate: PatternLookupForTem
   }
 }
 
-export async function openProject(root: string, lookupForTemplate: PatternLookupForTemplate): Promise<OpenOutcome> {
+export async function openProject(root: string): Promise<OpenOutcome> {
   const key = rootKey(root)
   if (sessions.has(key)) return { kind: 'already-open' }
 
@@ -190,7 +176,7 @@ export async function openProject(root: string, lookupForTemplate: PatternLookup
   if ((await stat(dataFile).catch(() => null)) === null) return { kind: 'not-a-project' }
 
   const lock = await acquireProjectLock(root)
-  const read = await readFromDisk(root, lookupForTemplate)
+  const read = await readFromDisk(root)
   if (read.kind === 'corrupt') {
     if (lock.kind === 'acquired') await releaseProjectLock(lock.lock)
     return read

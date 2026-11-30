@@ -18,9 +18,8 @@ import {
 /**
  * 版面视觉稿（总体设计稿 §4.1、§4.5，AGENTS.md §7.4）。
  *
- * 自动排版是 T7 的活儿，但"编辑留白"这套模板必须先给人看过才算过稿。
  * 这份工具**不做第二套排版**：它造一个真实项目（真 PNG、真派生档、真 `project.json`），
- * 让构建产物里的打印入口按随包模板渲染，再把渲染结果原样取出来写成
+ * 让构建产物里的打印入口按自由版面渲染，再把渲染结果原样取出来写成
  * `proof/editing-white.html` —— DOM 与样式、字体、图片同源，在浏览器里打开看到的就是版面本身。
  * 观感由人在本机判定（AGENTS.md §7.4），这里只自检"能不能独立打开、
  * 有没有残留 `pzfile` 引用、页数与版面是否一致、叠加层有没有混进来"。
@@ -28,7 +27,7 @@ import {
  * PDF 侧的字体清单白名单核对（§6 第 7 步）随 T11 的 `printToPDF` 通路一起做：
  * CDP 的 `Page.printToPDF` 在 Electron 上不可用，只能走 `webContents.printToPDF`（§4.5 实测）。
  *
- * 页序列来自 `layoutFixture.mjs`（六个版式各一页），不等 T7。
+ * 页序列来自 `layoutFixture.mjs`（六页，每页一张照片 + 图下描述）。
  */
 
 const OUT_DIR = path.join(process.cwd(), 'proof')
@@ -74,9 +73,8 @@ async function buildProject() {
   const base = emptyProject({ name: '潮汐与灯塔', subtitle: '二〇二六年春，东海沿岸七日' })
   const document = {
     ...base,
-    meta: { ...base.meta, coverPhotoId: photos[0].id },
     photos,
-    pages: fixturePages(photos.map((photo) => photo.id))
+    pages: fixturePages(photos)
   }
   await writeFile(path.join(root, 'project.json'), JSON.stringify(document, null, 2), 'utf8')
   return { root, document }

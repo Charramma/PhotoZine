@@ -122,14 +122,16 @@ describe('autoSortPhotos：按文件名', () => {
 
 const pageOf = (photos: readonly PhotoItem[], indexes: readonly number[]): PageItem => ({
   id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-  patternId: 'editorial-white/two-up',
-  locked: false,
-  slots: indexes.map((index) => ({ photoId: photoAt(photos, index).id, focus: { x: 0.5, y: 0.5 } })),
-  texts: []
+  elements: indexes.map((index) => ({
+    id: `00000000-0000-4000-9000-${String(index).padStart(12, '0')}`,
+    kind: 'photo' as const,
+    photoId: photoAt(photos, index).id,
+    rect: { x: 10, y: 10, w: 80, h: 60 }
+  }))
 })
 
-const slotIds = (doc: ProjectDocument): (string | null)[] =>
-  doc.pages.flatMap((page) => page.slots.map((slot) => slot.photoId)).sort()
+const slotIds = (doc: ProjectDocument): string[] =>
+  doc.pages.flatMap((page) => page.elements.filter((element) => element.kind === 'photo').map((element) => element.photoId)).sort()
 
 describe('文档级顺序变更', () => {
   const photos = makePhotoList(3)

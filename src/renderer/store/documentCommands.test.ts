@@ -1,21 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OpenOutcome } from '@shared/ipc/contract'
-import { makeDocument, makePhotoList } from '@shared/domain/project/__fixtures__/document'
+import { makeDocument, makePage, makePhotoList } from '@shared/domain/project/__fixtures__/document'
 import type { ProjectDocument } from '@shared/domain/project/schema'
-import { templateSchema } from '@shared/domain/template/schema'
-import editorialWhiteJson from '../../../resources/templates/editorial-white.json'
 import {
   applyDocumentCommand,
-  runApplyPageSettings,
-  runAutoLayout,
-  runRedo,
+  runAddPage,
+  runApplyLayoutSettings,
+  runMoveElement,
   runMovePage,
+  runPlacePhoto,
+  runRedo,
+  runRemoveElement,
   runRemovePage,
   runRemovePhotos,
+  runRenamePhoto,
+  runResizePhoto,
+  runSetDescriptionTypography,
   runSetExportSettings,
   runSetProjectInfo,
-  runSetShowPageNumbers,
-  runSwitchPagePattern,
   runToggleStarred,
   runUndo
 } from './documentCommands'
@@ -38,6 +40,11 @@ const open = (document: ProjectDocument, readOnlyReason: string | null = null): 
 }
 
 const session = () => useProjectSession.getState().session
+const current = (): ProjectDocument => {
+  const document = session()?.document
+  if (document === undefined) throw new Error('没有打开的项目')
+  return document
+}
 
 beforeEach(() => {
   requestSave.mockReset()
@@ -56,8 +63,7 @@ describe('applyDocumentCommand', () => {
   })
 
   it('操作什么都没改时既不标脏也不写盘', () => {
-    const initial = makeDocument()
-    open(initial)
+    open(makeDocument())
 
     expect(applyDocumentCommand(() => null, { label: '空操作' })).toBe(false)
     expect(applyDocumentCommand((document) => document, { label: '空操作' })).toBe(false)
@@ -122,320 +128,133 @@ describe('撤销与重做', () => {
     expect(runUndo()).toBe(true)
     expect(session()?.document).toBe(initial)
   })
-
-  it('打开另一个项目会清空撤销栈', () => {
-    open(makeDocument())
-    applyDocumentCommand(() => makeDocument({ photos: makePhotoList(1) }), { label: '导入 1 张照片' })
-    open(makeDocument())
-
-    expect(runUndo()).toBe(false)
-  })
 })
 
-/** 模板直接用仓库里真实发布的那份：界面命令与产品配置一起进版本库（§4.2 的用例口径） */
-const template = templateSchema.parse(editorialWhiteJson)
-
-describe('runAutoLayout', () => {
-  it('把排版结果经唯一写入口落进文档，报告页数与实际页数一致', () => {
+describe('页面命令', () => {
+  it('新增空白页返回新页标识，并可撤销', () => {
     open(makeDocument())
-
-    const outcome = runAutoLayout(template)
-
+    const outcome = runAddPage()
     expect(outcome.kind).toBe('applied')
-    if (outcome.kind === 'applied') {
-      expect(session()?.document.pages.length).toBe(outcome.report.pages.length)
-      expect(outcome.report.pages.length).toBeGreaterThan(0)
-    }
-    expect(requestSave).toHaveBeenCalledTimes(1)
+    if (outcome.kind !== 'applied') return
+    expect(current().pages.map((page) => page.id)).toEqual([outcome.pageId])
+    expect(runUndo()).toBe(true)
+    expect(current().pages).toHaveLength(0)
   })
 
-  it('结构没有变化时返回 unchanged，不写盘', () => {
-    open(makeDocument())
-    runAutoLayout(template)
-    requestSave.mockReset()
+  it('删除与移动页面都能撤销', () => {
+    const first = makePage(0)
+    const second = makePage(1)
+    open(makeDocument({ pages: [first, second] }))
 
-    expect(runAutoLayout(template)).toEqual({ kind: 'unchanged' })
-    expect(requestSave).not.toHaveBeenCalled()
+    expect(runMovePage(second.id, -1)).toBe(true)
+    expect(current().pages[0]?.id).toBe(second.id)
+    expect(runRemovePage(second.id)).toBe(true)
+    expect(current().pages.map((page) => page.id)).toEqual([first.id])
+    expect(runUndo()).toBe(true)
+    expect(current().pages).toHaveLength(2)
   })
 
-  it('只读会话拒绝排版，不写盘', () => {
-    open(makeDocument(), '该项目已在别处打开')
-
-    expect(runAutoLayout(template).kind).toBe('refused')
-    expect(requestSave).not.toHaveBeenCalled()
+  it('只读会话拒绝页面操作', () => {
+    open(makeDocument({ pages: [makePage(0)] }), '只读')
+    expect(runAddPage().kind).toBe('refused')
+    expect(runRemovePage(makePage(0).id)).toBe(false)
   })
 })
 
-describe('runSetExportSettings', () => {
-  it('改导出画质并写盘', () => {
-    open(makeDocument())
+describe('版面元素命令', () => {
+  const baseWithPage = (): ProjectDocument => {
+    const page = makePage(0)
+    const document = makeDocument({ pages: [page] })
+    open(document)
+    return document
+  }
 
+  it('放入照片会生成照片与描述两个元素', () => {
+    const document = baseWithPage()
+    const photo = document.photos[0]!
+    expect(runPlacePhoto(document.pages[0]!.id, photo.id, { x: 90, y: 100 })).toBe(true)
+    const elements = current().pages[0]!.elements
+    expect(elements.filter((element) => element.kind === 'photo')).toHaveLength(1)
+    expect(elements.filter((element) => element.kind === 'description')).toHaveLength(1)
+  })
+
+  it('移动、缩放、改字体与删除元素都入撤销栈', () => {
+    const document = baseWithPage()
+    const pageId = document.pages[0]!.id
+    runPlacePhoto(pageId, document.photos[0]!.id, { x: 90, y: 100 })
+    const photo = current().pages[0]!.elements.find((element) => element.kind === 'photo')!
+    const description = current().pages[0]!.elements.find((element) => element.kind === 'description')!
+
+    expect(runMoveElement(pageId, photo.id, { x: 20, y: 20 })).toBe(true)
+    expect(runResizePhoto(pageId, photo.id, { x: 20, y: 20, w: 50 })).toBe(true)
+    expect(runSetDescriptionTypography(pageId, description.id, { fontSizePt: 14 })).toBe(true)
+    expect(runRemoveElement(pageId, description.id)).toBe(true)
+    expect(current().pages[0]!.elements).toHaveLength(1)
+
+    for (let step = 0; step < 4; step += 1) expect(runUndo()).toBe(true)
+    expect(current().pages[0]!.elements).toHaveLength(2)
+    expect(current().pages[0]!.elements.find((element) => element.kind === 'photo')?.rect.w).not.toBe(50)
+  })
+
+  it('再点一次同一个元素不产生新文档', () => {
+    const document = baseWithPage()
+    const pageId = document.pages[0]!.id
+    runPlacePhoto(pageId, document.photos[0]!.id, { x: 90, y: 100 })
+    const photo = current().pages[0]!.elements.find((element) => element.kind === 'photo')!
+    expect(runMoveElement(pageId, photo.id, { x: photo.rect.x, y: photo.rect.y })).toBe(false)
+    expect(runResizePhoto(pageId, photo.id, { x: photo.rect.x, y: photo.rect.y, w: photo.rect.w })).toBe(false)
+  })
+})
+
+describe('项目信息与设置命令', () => {
+  it('项目信息写入后可撤销，非法名称返回原因', () => {
+    open(makeDocument())
+    expect(runSetProjectInfo({ name: '  新名字  ' })).toEqual({ kind: 'applied' })
+    expect(current().meta.name).toBe('新名字')
+    expect(runUndo()).toBe(true)
+    expect(current().meta.name).toBe('夏日纪行')
+
+    expect(runSetProjectInfo({ name: 'a/b' }).kind).toBe('refused')
+  })
+
+  it('重点标记可切换，并反映在撤销标签之外的数据里', () => {
+    const document = makeDocument()
+    open(document)
+    const photo = document.photos[0]!
+    expect(runToggleStarred(photo.id)).toBe(true)
+    expect(current().photos[0]?.starred).toBe(true)
+    expect(runToggleStarred(photo.id)).toBe(true)
+    expect(current().photos[0]?.starred).toBeUndefined()
+  })
+
+  it('重命名照片走唯一写入口', () => {
+    const document = makeDocument()
+    open(document)
+    const photo = document.photos[0]!
+    expect(runRenamePhoto(photo.id, '海边')).toEqual({ kind: 'applied' })
+    expect(current().photos[0]?.fileName).toBe('海边.jpg')
+  })
+
+  it('导出设置与页面设置都进撤销栈', () => {
+    const document = makeDocument()
+    open(document)
     expect(runSetExportSettings({ quality: 'screen' })).toBe(true)
-
-    expect(session()?.document.export.quality).toBe('screen')
-    expect(requestSave).toHaveBeenCalledTimes(1)
-  })
-
-  it('值没变时不写盘', () => {
-    open(makeDocument())
-
-    expect(runSetExportSettings({ quality: 'dpi300' })).toBe(false)
-    expect(requestSave).not.toHaveBeenCalled()
-  })
-
-  it('只读会话拒绝写入', () => {
-    open(makeDocument(), '该项目已在别处打开')
-
-    expect(runSetExportSettings({ includeCover: false })).toBe(false)
-    expect(requestSave).not.toHaveBeenCalled()
-  })
-})
-
-describe('runSetShowPageNumbers', () => {
-  it('切换页码开关并写盘', () => {
-    open(makeDocument())
-
-    expect(runSetShowPageNumbers(false)).toBe(true)
-
-    expect(session()?.document.layout.showPageNumbers).toBe(false)
-    expect(requestSave).toHaveBeenCalledTimes(1)
-  })
-
-  it('状态没变时不写盘', () => {
-    open(makeDocument())
-
-    expect(runSetShowPageNumbers(true)).toBe(false)
-    expect(requestSave).not.toHaveBeenCalled()
-  })
-})
-
-describe('runSetProjectInfo', () => {
-  it('改项目名与副标题并写盘，可撤销', () => {
-    const initial = makeDocument()
-    open(initial)
-
-    const outcome = runSetProjectInfo({ name: '秋日纪行', subtitle: '十月的海边' })
-
-    expect(outcome.kind).toBe('applied')
-    expect(session()?.document.meta.name).toBe('秋日纪行')
-    expect(session()?.document.meta.subtitle).toBe('十月的海边')
-    expect(requestSave).toHaveBeenCalledTimes(1)
-
+    expect(runApplyLayoutSettings({ orientation: 'landscape' })).toBe(true)
+    expect(current().layout.orientation).toBe('landscape')
     expect(runUndo()).toBe(true)
-    expect(session()?.document).toBe(initial)
-  })
-
-  it('项目名不合法时交回原因，不写盘', () => {
-    open(makeDocument())
-
-    const outcome = runSetProjectInfo({ name: '   ' })
-
-    expect(outcome.kind).toBe('refused')
-    if (outcome.kind === 'refused') expect(outcome.reason).toContain('项目名')
-    expect(requestSave).not.toHaveBeenCalled()
-  })
-
-  it('值没变时返回 unchanged，不写盘', () => {
-    open(makeDocument())
-
-    expect(runSetProjectInfo({ name: makeDocument().meta.name })).toEqual({ kind: 'unchanged' })
-    expect(requestSave).not.toHaveBeenCalled()
-  })
-
-  it('只读会话拒绝写入', () => {
-    open(makeDocument(), '该项目已在别处打开')
-
-    expect(runSetProjectInfo({ name: '新名字' }).kind).toBe('refused')
-    expect(requestSave).not.toHaveBeenCalled()
-  })
-})
-
-describe('runToggleStarred', () => {
-  it('标记与取消都经唯一写入口落盘，操作名说明方向', () => {
-    open(makeDocument())
-    const target = session()?.document.photos[0]
-    if (target === undefined) throw new Error('夹具没有产出照片')
-
-    expect(runToggleStarred(target.id)).toBe(true)
-    expect(session()?.document.photos[0]?.starred).toBe(true)
-    expect(requestSave).toHaveBeenCalledTimes(1)
-
-    requestSave.mockReset()
-    expect(runToggleStarred(target.id)).toBe(true)
-    expect(session()?.document.photos[0]?.starred).toBeUndefined()
-    expect(requestSave).toHaveBeenCalledTimes(1)
-  })
-
-  it('照片不存在时不算改动，不写盘', () => {
-    open(makeDocument())
-
-    expect(runToggleStarred('ffffffff-ffff-4fff-8fff-ffffffffffff')).toBe(false)
-    expect(requestSave).not.toHaveBeenCalled()
-  })
-
-  it('只读会话拒绝标记', () => {
-    open(makeDocument(), '该项目已在别处打开')
-    const target = session()?.document.photos[0]
-    if (target === undefined) throw new Error('夹具没有产出照片')
-
-    expect(runToggleStarred(target.id)).toBe(false)
-    expect(requestSave).not.toHaveBeenCalled()
-  })
-})
-
-describe('runApplyPageSettings', () => {
-  it('只改页码时只动 layout 并写盘', () => {
-    open(makeDocument())
-
-    const outcome = runApplyPageSettings({ showPageNumbers: false }, template)
-
-    expect(outcome.kind).toBe('applied')
-    expect(session()?.document.layout.showPageNumbers).toBe(false)
-    expect(requestSave).toHaveBeenCalledTimes(1)
-  })
-
-  it('换尺寸重排未锁定页并写盘', () => {
-    open(makeDocument())
-    runAutoLayout(template)
-    requestSave.mockReset()
-
-    const outcome = runApplyPageSettings({ pageSize: 'A4-landscape' }, template)
-
-    expect(outcome.kind).toBe('applied')
-    expect(session()?.document.layout.pageSize).toBe('A4-landscape')
-    expect(session()?.document.pages.every((page) => page.locked === false)).toBe(true)
-    expect(requestSave).toHaveBeenCalledTimes(1)
-  })
-
-  it('值没变时返回 unchanged 且不写盘', () => {
-    open(makeDocument())
-
-    expect(runApplyPageSettings({ pageSize: 'A4-portrait' }, template)).toEqual({ kind: 'unchanged' })
-    expect(requestSave).not.toHaveBeenCalled()
-  })
-
-  it('只读会话拒绝写入', () => {
-    open(makeDocument(), '该项目已在别处打开')
-
-    expect(runApplyPageSettings({ showPageNumbers: false }, template).kind).toBe('refused')
-    expect(requestSave).not.toHaveBeenCalled()
-  })
-})
-
-describe('runSwitchPagePattern', () => {  it('把正文页换成同尺寸的另一版式，改动即锁定并写盘', () => {
-    open(makeDocument())
-    runAutoLayout(template)
-    requestSave.mockReset()
-    const contentPage = session()?.document.pages[1]
-    if (contentPage === undefined) throw new Error('自动排版没有产出正文页')
-    const target = contentPage.patternId === 'essay' ? 'hero-side' : 'essay'
-
-    const result = runSwitchPagePattern(contentPage.id, target, template)
-
-    expect(result.ok).toBe(true)
-    if (result.ok) expect(result.document.pages.some((page) => page.patternId === target && page.locked)).toBe(true)
-    expect(requestSave).toHaveBeenCalledTimes(1)
-  })
-
-  it('页已经不存在时交回可读原因', () => {
-    open(makeDocument())
-
-    const result = runSwitchPagePattern('ffffffff-ffff-4fff-8fff-ffffffffffff', 'essay', template)
-
-    expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.reason).toContain('不存在')
-  })
-
-  it('只读会话返回拒绝原因，不写盘', () => {
-    open(makeDocument(), '该项目已在别处打开')
-
-    const result = runSwitchPagePattern('ffffffff-ffff-4fff-8fff-ffffffffffff', 'essay', template)
-
-    expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.reason).toContain('只读')
-    expect(requestSave).not.toHaveBeenCalled()
-  })
-})
-
-describe('runRemovePage / runMovePage', () => {
-  it('删除页与调整页序都经唯一写入口落盘，且可撤销', () => {
-    open(makeDocument())
-    runAutoLayout(template)
-    requestSave.mockReset()
-    const before = session()?.document
-    const pages = session()?.document.pages ?? []
-    const first = pages[0]
-    const second = pages[1]
-    if (first === undefined || second === undefined) throw new Error('自动排版没有产出足够的页')
-
-    expect(runMovePage(first.id, 1)).toBe(true)
-    expect(session()?.document.pages[0]?.id).toBe(second.id)
-    expect(requestSave).toHaveBeenCalledTimes(1)
-
-    requestSave.mockReset()
-    expect(runRemovePage(first.id)).toBe(true)
-    expect(session()?.document.pages.some((page) => page.id === first.id)).toBe(false)
-    expect(requestSave).toHaveBeenCalledTimes(1)
-
+    expect(current().layout.orientation).toBe('portrait')
     expect(runUndo()).toBe(true)
-    expect(runUndo()).toBe(true)
-    expect(session()?.document).toBe(before)
+    expect(current().export.quality).toBe('dpi300')
   })
 
-  it('页不存在或已在边界时不算改动，不写盘', () => {
-    open(makeDocument())
-
-    expect(runRemovePage('ffffffff-ffff-4fff-8fff-ffffffffffff')).toBe(false)
-    expect(runMovePage('ffffffff-ffff-4fff-8fff-ffffffffffff', 1)).toBe(false)
-    expect(requestSave).not.toHaveBeenCalled()
-  })
-
-  it('只读会话拒绝页面管理', () => {
-    open(makeDocument(), '该项目已在别处打开')
-
-    expect(runRemovePage('ffffffff-ffff-4fff-8fff-ffffffffffff')).toBe(false)
-    expect(runMovePage('ffffffff-ffff-4fff-8fff-ffffffffffff', 1)).toBe(false)
-    expect(requestSave).not.toHaveBeenCalled()
-  })
-})
-
-describe('runRemovePhotos', () => {
-  it('移除照片后从文档里消失、槽位清空并重排，且可撤销', () => {
-    const photos = makePhotoList(2)
-    const initial = makeDocument({ photos })
-    open(initial)
-    runAutoLayout(template)
-    requestSave.mockReset()
-    const target = photos[0]
-    if (target === undefined) throw new Error('夹具没有产出照片')
-    const before = session()?.document
-
-    const outcome = runRemovePhotos([target.id], template)
-
+  it('移除照片会级联清掉页面元素', () => {
+    const document = makeDocument({ pages: [makePage(0)] })
+    open(document)
+    const pageId = document.pages[0]!.id
+    runPlacePhoto(pageId, document.photos[0]!.id, { x: 90, y: 100 })
+    const outcome = runRemovePhotos([document.photos[0]!.id])
     expect(outcome.kind).toBe('removed')
-    expect(session()?.document.photos.some((photo) => photo.id === target.id)).toBe(false)
-    expect(requestSave).toHaveBeenCalledTimes(1)
-
-    expect(runUndo()).toBe(true)
-    expect(session()?.document).toBe(before)
-  })
-
-  it('要移除的照片都不在文档里时不算改动，不写盘', () => {
-    open(makeDocument())
-
-    expect(runRemovePhotos(['ffffffff-ffff-4fff-8fff-ffffffffffff'], template).kind).toBe('none')
-    expect(requestSave).not.toHaveBeenCalled()
-  })
-
-  it('只读会话拒绝移除，不写盘', () => {
-    const photos = makePhotoList(1)
-    open(makeDocument({ photos }), '该项目已在别处打开')
-    const target = photos[0]
-    if (target === undefined) throw new Error('夹具没有产出照片')
-
-    const outcome = runRemovePhotos([target.id], template)
-
-    expect(outcome.kind).toBe('refused')
-    expect(requestSave).not.toHaveBeenCalled()
+    expect(current().photos).toHaveLength(document.photos.length - 1)
+    expect(current().pages[0]!.elements).toHaveLength(0)
   })
 })

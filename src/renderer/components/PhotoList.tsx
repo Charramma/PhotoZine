@@ -29,7 +29,7 @@ import { countCharacters } from '@shared/domain/project/schema'
 import { userReason } from '@shared/domain/userError'
 import { pzfileUrl } from '@shared/fs/pzfileUrl'
 import { cancelDerived, ensureThumbnails, onDerivedProgress } from '../api/derived'
-import { useTemplate } from '../hooks/useTemplate'
+import { PHOTO_DRAG_MIME } from '../dragTypes'
 import { applyDocumentCommand, runRemovePhotos, runToggleStarred } from '../store/documentCommands'
 import { useEditorUi } from '../store/editorUi'
 import { useProjectSession } from '../store/projectSession'
@@ -47,13 +47,13 @@ import styles from './PhotoList.module.css'
 /** 没有会话时的空列表：稳定的空引用，免得每次渲染都让 memo 失效 */
 const NO_PHOTOS: PhotoItem[] = []
 
-/** 每张照片被多少页引用：从 `pages` 现算，不落第二份状态（AGENTS.md §4.3） */
+/** 每张照片被多少页引用：从 `pages.elements` 现算，不落第二份状态（AGENTS.md §4.3） */
 function usageByPhoto(pages: readonly PageItem[]): Map<string, number> {
   const counts = new Map<string, number>()
   for (const page of pages) {
-    for (const slot of page.slots) {
-      if (slot.photoId === null) continue
-      counts.set(slot.photoId, (counts.get(slot.photoId) ?? 0) + 1)
+    for (const element of page.elements) {
+      if (element.kind !== 'photo') continue
+      counts.set(element.photoId, (counts.get(element.photoId) ?? 0) + 1)
     }
   }
   return counts
@@ -67,9 +67,8 @@ export function PhotoList() {
   const removePhotoRequest = useEditorUi((state) => state.removePhotoRequest)
   const photos = useMemo(() => session?.document.photos ?? NO_PHOTOS, [session])
   const writable = session !== null && session.readOnlyReason === null
-  const { template } = useTemplate(session?.document.layout.templateId)
 
-  // 补齐缩略图只认照片身份：文档对象会因裁切/锁定等操作换引用，但照片清单没变就不该重跑
+  // 补齐缩略图只认照片身份：文档对象会因版面调整换引用，但照片清单没变就不该重跑
   const photosRef = useRef(photos)
   photosRef.current = photos
   const photosKey = photos.map((photo) => `${photo.id}:${photo.fileName}`).join('\n')
@@ -217,21 +216,18 @@ export function PhotoList() {
     runToggleStarred(photo.id)
   }, [])
 
-  const removeConfirmed = useCallback((): void => {    const target = pendingRemove
+  const removeConfirmed = useCallback((): void => {
+    const target = pendingRemove
     setPendingRemove(null)
     if (target === null) return
-    if (template === null) {
-      setNotice('版面模板还没准备好，暂时无法移除照片，请稍后重试')
-      return
-    }
-    const outcome = runRemovePhotos([target.id], template)
+    const outcome = runRemovePhotos([target.id])
     if (outcome.kind === 'removed') {
       if (useEditorUi.getState().selectedPhotoId === target.id) selectPhoto(null)
-      setNotice(`已移除「${target.fileName}」，未锁定的页已重新排版；可用 Ctrl+Z 撤销`)
+      setNotice(`已移除「${target.fileName}」；可用 Ctrl+Z 撤销`)
     } else if (outcome.kind === 'refused') {
       setNotice(outcome.reason)
     }
-  }, [pendingRemove, template, selectPhoto])
+  }, [pendingRemove, selectPhoto])
 
   if (session === null) return <p className={styles.hint}>先打开项目文件夹</p>
 
@@ -400,8 +396,26 @@ function PhotoRow(props: RowProps) {
         aria-label={`拖动第 ${index + 1} 张`}
         data-smoke="photo-handle"
       />
-      <button type="button" className={styles.pick} onClick={() => onSelect(photo.id)} aria-pressed={selected} data-smoke="photo-pick">
-        <RowBody photo={photo} index={index} missing={missing} pageCount={pageCount} thumbVersion={thumbVersion} />
+      <button
+        type="button"
+        className={styles.pick}
+        onClick={() => onSelect(photo.id)}
+        aria-pressed={selected}
+        data-smoke="photo-pick"
+        draggable={writable}
+        onDragStart={(event) => {
+          event.dataTransfer.setData(PHOTO_DRAG_MIME, photo.id)
+          event.dataTransfer.effectAllowed = 'copy'
+        }}
+        title={writable ? '点击选中；拖到工作区页面可放入版面' : undefined}
+      >
+        <RowBody
+          photo={photo}
+          index={index}
+          missing={missing}
+          pageCount={pageCount}
+          thumbVersion={thumbVersion}
+        />
       </button>
       <button
         type="button"

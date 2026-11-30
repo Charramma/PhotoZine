@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { PHOTO_NAME_MAX_LENGTH } from '@shared/domain/constants'
 import { userReason } from '@shared/domain/userError'
+import type { PhotoItem } from '@shared/domain/project/schema'
 import { revealPhoto } from '../api/photo'
-import { runRenamePhoto, runSetProjectInfo } from '../store/documentCommands'
-import { useEditorUi } from '../store/editorUi'
+import { runRenamePhoto } from '../store/documentCommands'
 import { useProjectSession } from '../store/projectSession'
 import styles from './PhotoDetailPanel.module.css'
 
@@ -34,37 +34,30 @@ function extensionOf(fileName: string): string {
 }
 
 /**
- * 照片详情（FR-PHOTO-04）：元数据只读展示，文件名可直接改，并提供"在文件管理器中显示"。
- * GPS 在导入时就被剥离（总体设计稿 §3），这里如实说明"未记录"，不给出误导性的空字段。
+ * 照片详情（FR-PHOTO-04）：信息区在选中素材照片时**只**显示这一块。
+ * 元数据只读展示，文件名可直接改，并提供"在文件管理器中显示"。
+ * GPS 在导入时就被剥离（总体设计稿 §3），这里如实说明"未记录"。
  *
  * 改名走 `runRenamePhoto`（唯一写入口）：输入框先落草稿，失焦或回车才提交 ——
- * 每次按键都入撤销栈会把一次改名拆成几十步（与项目名的交互保持一致）。
+ * 每次按键都入撤销栈会把一次改名拆成几十步。
  */
-export function PhotoDetailPanel() {
+export function PhotoDetailPanel({ photo }: { photo: PhotoItem }) {
   const session = useProjectSession((state) => state.session)
-  const selectedId = useEditorUi((state) => state.selectedPhotoId)
-  const photo = useMemo(
-    () => session?.document.photos.find((candidate) => candidate.id === selectedId) ?? null,
-    [session, selectedId]
-  )
   const writable = session !== null && session.readOnlyReason === null
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [nameDraft, setNameDraft] = useState('')
   const [renameError, setRenameError] = useState<string | null>(null)
 
-  // 选中的照片或它的名字变了（提交、撤销、换图）就把草稿对齐到文档真值。
-  // 依赖只取这两个标量：文档任何时候都可能被别的面板改动，按对象引用对齐会打断正在输入的名字。
-  const selectedPhotoId = photo?.id ?? null
-  const selectedFileName = photo?.fileName ?? null
+  // 选中的照片或它的名字变了（提交、撤销、换图）就把草稿对齐到文档真值
   useEffect(() => {
-    setNameDraft(selectedFileName === null ? '' : stemOf(selectedFileName))
+    setNameDraft(stemOf(photo.fileName))
     setRenameError(null)
-  }, [selectedPhotoId, selectedFileName])
+  }, [photo.id, photo.fileName])
 
   const reveal = useCallback(async (): Promise<void> => {
     const root = session?.root
-    if (root === undefined || photo === null) return
+    if (root === undefined) return
     setError(null)
     setNotice(null)
     try {
@@ -74,10 +67,9 @@ export function PhotoDetailPanel() {
     } catch (failure) {
       setError(userReason(failure))
     }
-  }, [photo, session?.root])
+  }, [photo.fileName, session?.root])
 
   const commitName = useCallback((): void => {
-    if (photo === null) return
     const outcome = runRenamePhoto(photo.id, nameDraft)
     if (outcome.kind !== 'refused') {
       setRenameError(null)
@@ -85,38 +77,10 @@ export function PhotoDetailPanel() {
     }
     setRenameError(outcome.reason)
     setNameDraft(stemOf(photo.fileName))
-  }, [photo, nameDraft])
-
-  /**
-   * 封面（FR-PHOTO-05）：设为封面后这张照片既上第 1 页（文字是项目名与副标题），
-   * 也仍留在它自己那一页（文字是它的描述）—— 所以"设为封面"不会把描述藏起来。
-   */
-  const isCover = photo !== null && session?.document.meta.coverPhotoId === photo.id
-  const toggleCover = useCallback((): void => {
-    if (photo === null) return
-    setError(null)
-    setNotice(null)
-    const outcome = runSetProjectInfo({ coverPhotoId: isCover ? null : photo.id })
-    if (outcome.kind === 'refused') {
-      setError(outcome.reason)
-      return
-    }
-    if (outcome.kind === 'applied') {
-      setNotice(isCover ? '已取消封面，改回用第一张照片' : '已设为封面；它仍会出现在自己那一页')
-    }
-  }, [photo, isCover])
-
-  if (photo === null) {
-    return (
-      <section className={styles.panel} data-smoke="photo-detail">
-        <h2 className={styles.title}>照片详情</h2>
-        <p className={styles.muted}>在左侧列表里选一张照片</p>
-      </section>
-    )
-  }
+  }, [nameDraft, photo.fileName, photo.id])
 
   return (
-    <section className={styles.panel} data-smoke="photo-detail">
+    <div data-smoke="photo-detail">
       <h2 className={styles.title}>照片详情</h2>
       <dl className={styles.kv}>
         <div>
@@ -184,27 +148,6 @@ export function PhotoDetailPanel() {
         </div>
       </dl>
 
-      <div className={styles.coverRow}>
-        <button
-          type="button"
-          className={isCover ? `${styles.coverButton} ${styles.coverOn}` : styles.coverButton}
-          aria-pressed={isCover}
-          disabled={!writable}
-          onClick={toggleCover}
-          title={
-            isCover
-              ? '这张照片现在是封面；点一下改回用第一张照片当封面'
-              : '把它作为封面：封面页显示项目名与副标题，它自己那一页仍显示描述'
-          }
-          data-smoke="photo-cover-toggle"
-        >
-          {isCover ? '封面照片' : '设为封面'}
-        </button>
-        <span className={styles.coverHint}>
-          {isCover ? '封面页用这张，正文里仍保留它自己那一页' : '封面页用它，正文里仍保留它自己那一页'}
-        </span>
-      </div>
-
       <button type="button" onClick={() => void reveal()} data-smoke="photo-reveal">
         在文件管理器中显示
       </button>
@@ -215,6 +158,6 @@ export function PhotoDetailPanel() {
           {error}
         </p>
       )}
-    </section>
+    </div>
   )
 }

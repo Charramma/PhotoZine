@@ -6,15 +6,19 @@ import { randomUUID } from 'node:crypto'
  * 形状的唯一真值是 `src/shared/domain/project/schema.ts`，这里只是它的一个实例；
  * 写错或漂移不需要额外的守卫用例 —— `project:open` 会按契约校验并拒绝，冒烟随之失败。
  *
- * `templateId` 用随包发布的「编辑留白」：模板注册表在启动时就把它读进内存（D-08），
- * 空文档没有页，版式查询用不上，但模板身份从这里开始就是真的。
+ * v2 起没有模板与封面：页面是一组自由摆放的元素，页面设置只有 A4 朝向、四边距与页码开关。
+ * 空文档没有页，等用户点「新增页面」。
  */
 export function emptyProject({ name, subtitle = '', now = new Date().toISOString(), id = randomUUID() }) {
   return {
-    schemaVersion: 1,
-    meta: { id, name, subtitle, coverPhotoId: null, createdAt: now, updatedAt: now },
-    layout: { templateId: 'editorial-white', pageSize: 'A4-portrait', showPageNumbers: true },
-    export: { quality: 'dpi300', includeCover: true },
+    schemaVersion: 2,
+    meta: { id, name, subtitle, createdAt: now, updatedAt: now },
+    layout: {
+      orientation: 'portrait',
+      marginsMm: { top: 15, right: 15, bottom: 15, left: 15 },
+      showPageNumbers: true
+    },
+    export: { quality: 'dpi300' },
     photos: [],
     pages: []
   }

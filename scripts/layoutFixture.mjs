@@ -1,17 +1,13 @@
 import { randomUUID } from 'node:crypto'
 
 /**
- * 版面视觉稿用的页序列夹具（开发期工具）。
+ * 自由版面的人工夹具（开发期工具）：只产文档数据，渲染走的仍是应用自己的 `shared/magazine`。
  *
- * 自动排版是 T7 的活儿，视觉稿评审不能等它，所以这里**手工**按模板的版式各排一页。
- * 夹具只产文档数据（`pages` 与照片的显示尺寸），渲染走的仍是应用自己的版面实现，
- * 不存在"评审稿专用的一套排版代码"（AGENTS.md §2.2、总体设计稿 §4.1）。
- *
- * `patternId`、槽位数与文字块 `key` 必须与 `resources/templates/editorial-white.json` 对齐，
- * 对不上的页只会得到一张空页，页数与图片断言会把它暴露出来，不靠肉眼发现。
+ * v2 起没有模板与槽位，页面就是一组按显示区 mm 定位的元素；这里按照片比例给每页排一张图，
+ * 并在图下方放一条描述，覆盖不同宽度、横竖比例与粗斜体文字。
  */
 
-/** 版式选图用的样本形状：横、竖、方、超长竖、横幅五种比例，覆盖模板 `accept` 声明的区间 */
+/** 样本形状：横、竖、方、超长竖、横幅五种比例，覆盖实际导入会遇到的方向 */
 export const SAMPLE_SHAPES = [
   { file: '峡湾-0612.jpg', width: 1800, height: 806, hue: 208 },
   { file: '灯塔 02.jpg', width: 700, height: 1650, hue: 32 },
@@ -53,19 +49,7 @@ const DESCRIPTIONS = [
         { text: '。集装箱上有盐渍，摸上去粗粗的。' }
       ]
     }
-  ],
-  [
-    { runs: [{ text: '胡杨活着的时候一站三百年，死了以后立三百年，倒下去再躺三百年。' }] },
-    {
-      runs: [
-        { text: '这三百年里它把水分抽干，把自己变成木头里最硬的那部分。', breakBefore: true },
-        { text: '当地人叫它「生而千年不死」，' },
-        { text: '其实那是讹传', bold: true },
-        { text: '，真正少见的是它倒下来还不烂。' }
-      ]
-    }
-  ],
-  [{ runs: [{ text: '雪线以上没有别的颜色，白到眼睛找不到边界。' }] }]
+  ]
 ]
 
 /** 照片项：`fileName` 保留用户给的写法（含中文、空格与 `%`），派生文件一律按 id 命名 */
@@ -94,60 +78,49 @@ export function sampleDescription(index) {
   return { blocks: DESCRIPTIONS[index % DESCRIPTIONS.length] }
 }
 
-const slot = (photoId) => ({ photoId, focus: { x: 0.5, y: 0.5 } })
-const description = (key, photoId) => ({ key, kind: 'photo-description', photoId })
+const DISPLAY_W = 180
+const DISPLAY_H = 267
+const WIDTHS = [80, 126, 166, 180, 90, 120]
 
 /**
- * 六个版式各一页：封面、整页大图侧栏、上下双图、一大二小、并排竖图、长文独占。
- * 槽位顺序与文字块的 `photoId` 按模板里 `binding.slotIndex` 的语义配好。
+ * 六页人工版面：每页一张照片 + 图下描述，宽度覆盖 80/90/120/126/166/180mm。
+ * 照片高度按自身比例派生，放不下时整体缩小，保证元素都落在显示区内。
  */
-export function fixturePages(ids) {
-  const at = (order) => ids[order % ids.length]
-  return [
-    {
-      id: randomUUID(),
-      patternId: 'cover-full',
-      locked: true,
-      slots: [slot(at(0))],
-      texts: [
-        { key: 'title', kind: 'meta', metaField: 'name' },
-        { key: 'dek', kind: 'meta', metaField: 'subtitle' }
-      ]
-    },
-    {
-      id: randomUUID(),
-      patternId: 'hero-side',
-      locked: false,
-      slots: [slot(at(6))],
-      texts: [description('body', at(6))]
-    },
-    {
-      id: randomUUID(),
-      patternId: 'pair-stack',
-      locked: false,
-      slots: [slot(at(2)), slot(at(5))],
-      texts: [description('caption-1', at(2)), description('caption-2', at(5))]
-    },
-    {
-      id: randomUUID(),
-      patternId: 'trio',
-      locked: false,
-      slots: [slot(at(7)), slot(at(3)), slot(at(4))],
-      texts: [description('body', at(7))]
-    },
-    {
-      id: randomUUID(),
-      patternId: 'tall-pair',
-      locked: false,
-      slots: [slot(at(1)), slot(at(4))],
-      texts: [description('body', at(1)), description('caption', at(4))]
-    },
-    {
-      id: randomUUID(),
-      patternId: 'essay',
-      locked: false,
-      slots: [slot(at(0))],
-      texts: [description('body', at(0))]
+export function fixturePages(photos) {
+  const at = (order) => photos[order % photos.length]
+  return WIDTHS.map((requested, index) => {
+    const photo = at(index)
+    let width = requested
+    let height = width / photo.aspect
+    if (height > 200) {
+      height = 200
+      width = height * photo.aspect
     }
-  ]
+    const x = Math.max(0, (DISPLAY_W - width) / 2)
+    const y = 18 + (index % 3) * 8
+    const descriptionY = Math.min(DISPLAY_H - 20, y + height + 4)
+    return {
+      id: randomUUID(),
+      elements: [
+        {
+          id: randomUUID(),
+          kind: 'photo',
+          photoId: photo.id,
+          rect: { x: round(x), y: round(y), w: round(width), h: round(height) }
+        },
+        {
+          id: randomUUID(),
+          kind: 'description',
+          photoId: photo.id,
+          rect: { x: round(x), y: round(descriptionY), w: round(width) },
+          fontFamily: 'PZ Serif',
+          fontSizePt: 9
+        }
+      ]
+    }
+  })
+}
+
+function round(value) {
+  return Math.round(value * 10) / 10
 }

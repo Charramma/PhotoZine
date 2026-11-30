@@ -1,10 +1,10 @@
 import { IMAGE_PIPELINE, PRINT_DERIVED } from '../constants'
 import type { ProjectDocument } from '../project/schema'
-import type { Template } from '../template/schema'
 
 /**
- * 打印档的档位求值（总体设计稿 §5、AGENTS.md §6.2）：`needPx = max over placements(槽位宽 mm × 11.811)`，
- * 取首个 ≥ 需要的离散长边档位；超过最大档位时用原图档（不缩放，但受 `IMAGE_PIPELINE.maxPixels` 约束）。
+ * 打印档的档位求值（总体设计稿 §5、AGENTS.md §6.2）：
+ * `needPx = max over placements(照片元素宽 mm × 11.811)`，取首个 ≥ 需要的离散长边档位；
+ * 超过最大档位时用原图档（不缩放，但受 `IMAGE_PIPELINE.maxPixels` 约束）。
  * 纯函数、无文件依赖，导出摘要与主进程补齐共用同一份口径。
  */
 
@@ -23,19 +23,15 @@ export function choosePrintTier(needPx: number): PrintTier {
   return 'original'
 }
 
-/** 每张照片在所有页面槽位里的最大宽度需求（mm → 300DPI 像素）；没被任何页引用的照片不给结果 */
-export function printNeedPxByPhoto(document: ProjectDocument, template: Template): Map<string, number> {
+/** 每张照片在所有页面照片元素里的最大宽度需求（mm → 300DPI 像素）；没进版面的照片不给结果 */
+export function printNeedPxByPhoto(document: ProjectDocument): Map<string, number> {
   const needs = new Map<string, number>()
   for (const page of document.pages) {
-    const pattern = template.patterns.find((candidate) => candidate.id === page.patternId)
-    if (pattern === undefined) continue
-    for (const [index, slot] of page.slots.entries()) {
-      if (slot.photoId === null) continue
-      const spec = pattern.slots[index]
-      if (spec === undefined) continue
-      const need = spec.rect.w * PRINT_DERIVED.pxPerMm
-      const current = needs.get(slot.photoId) ?? 0
-      if (need > current) needs.set(slot.photoId, need)
+    for (const element of page.elements) {
+      if (element.kind !== 'photo') continue
+      const need = element.rect.w * PRINT_DERIVED.pxPerMm
+      const current = needs.get(element.photoId) ?? 0
+      if (need > current) needs.set(element.photoId, need)
     }
   }
   return needs

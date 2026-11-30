@@ -115,6 +115,12 @@ export const APP_KEY_BINDINGS: readonly KeyBinding[] = [
   { id: 'photo-move-up', keys: 'Alt+ArrowUp', enabled: photoMoveEnabled, run: () => moveSelectedPhoto(-1) },
   { id: 'photo-move-down', keys: 'Alt+ArrowDown', enabled: photoMoveEnabled, run: () => moveSelectedPhoto(1) },
   {
+    id: 'remove-element',
+    keys: 'Delete',
+    enabled: () => writable() && useEditorUi.getState().selectedElement !== null,
+    run: () => useEditorUi.getState().requestRemoveElement()
+  },
+  {
     id: 'remove-photo',
     keys: 'Delete',
     enabled: () => writable() && useEditorUi.getState().selectedPhotoId !== null,

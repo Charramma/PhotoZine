@@ -3,10 +3,9 @@ import path from 'node:path'
 import { EXPORT_PIPELINE, PROJECT_DIRS } from '@shared/domain/constants'
 import { pdfMetadata } from '@shared/domain/export/metadata'
 import { choosePrintTier, printNeedPxByPhoto } from '@shared/domain/export/printTiers'
-import { estimateExportBytes, exportPages } from '@shared/domain/export/summary'
+import { estimateExportBytes } from '@shared/domain/export/summary'
 import { defaultExportFileName } from '@shared/domain/export/naming'
 import type { PhotoItem, ProjectDocument } from '@shared/domain/project/schema'
-import type { Template } from '@shared/domain/template/schema'
 import { userReason } from '@shared/domain/userError'
 import type { ExportInput, ExportProgress, ExportResult } from '@shared/ipc/contract'
 import { PDFDocument } from 'pdf-lib'
@@ -15,7 +14,6 @@ import { requireWriteAccess } from '../fs/projectStore'
 import { projectPath } from '../fs/projectPath'
 import { ensureDerivedImages } from '../image/derivedImages'
 import { ensurePrintImages, type PrintPhoto } from '../image/printImages'
-import { getTemplate } from '../templates/registry'
 import { createExportPrintWindow, loadPrintWindowEntry } from '../windows'
 import { disposePrintWindow, preparePrintWindow, waitForPrintReady } from '../printWindowState'
 import { inspectPdfFonts, pageContentBytes } from './pdfInspection'
@@ -55,11 +53,11 @@ async function uniqueOutputPath(file: string): Promise<string> {
   throw new Error('同名 PDF 太多，请换一个文件名')
 }
 
-function photosIn(pages: readonly { slots: { photoId: string | null }[] }[], document: ProjectDocument): PhotoItem[] {
+function photosIn(document: ProjectDocument): PhotoItem[] {
   const ids = new Set<string>()
-  for (const page of pages) {
-    for (const slot of page.slots) {
-      if (slot.photoId !== null) ids.add(slot.photoId)
+  for (const page of document.pages) {
+    for (const element of page.elements) {
+      if (element.kind === 'photo') ids.add(element.photoId)
     }
   }
   return document.photos.filter((photo) => ids.has(photo.id))
@@ -147,23 +145,21 @@ async function renderBatches(
 async function execute(
   root: string,
   input: ExportInput,
-  template: Template,
   signal: AbortSignal,
   onProgress: (progress: ExportProgress) => void
 ): Promise<ExportResult> {
   const document = input.document
-  const exportedPages = exportPages(document, template)
-  if (exportedPages.length === 0) {
-    return { kind: 'failed', stage: 'preflight', reason: '没有可导出的页面，请先自动排版' }
+  if (document.pages.length === 0) {
+    return { kind: 'failed', stage: 'preflight', reason: '还没有页面，请先新增页面并放入照片' }
   }
 
   const outputPath = await uniqueOutputPath(withPdfExtension(path.resolve(input.outputPath)))
   await mkdir(path.dirname(outputPath), { recursive: true })
-  const estimate = estimateExportBytes(document, template, exportedPages, document.export.quality)
+  const estimate = estimateExportBytes(document, document.export.quality)
   const disk = await checkDiskSpace(path.dirname(outputPath), estimate.high)
   if (!disk.ok) return { kind: 'failed', stage: 'preflight', reason: disk.reason ?? '磁盘空间不足' }
 
-  const photos = photosIn(exportedPages, document)
+  const photos = photosIn(document)
 
   // 第一步：派生档。屏幕档直接用预览档，其余两档按版面放置尺寸选打印档位。
   if (document.export.quality === 'screen') {
@@ -183,7 +179,7 @@ async function execute(
     )
     // 缺图不是中断条件：版面留空框，摘要已经提示（AGENTS.md §5.5 缓存可丢弃）
   } else {
-    const needs = printNeedPxByPhoto({ ...document, pages: exportedPages }, template)
+    const needs = printNeedPxByPhoto(document)
     const targets: PrintPhoto[] = photos.map((photo) => ({
       id: photo.id,
       fileName: photo.fileName,
@@ -208,7 +204,7 @@ async function execute(
   const windowId = exportWindow.webContents.id
   try {
     preparePrintWindow(windowId, {
-      document: { ...document, pages: exportedPages },
+      document,
       tier: document.export.quality === 'screen' ? 'preview' : 'print'
     })
     loadPrintWindowEntry(exportWindow)
@@ -222,26 +218,26 @@ async function execute(
       if (signal.aborted) throw error
       return { kind: 'failed', stage: 'print', reason: userReason(error) }
     }
-    if (renderedPages !== exportedPages.length) {
+    if (renderedPages !== document.pages.length) {
       return {
         kind: 'failed',
         stage: 'print',
-        reason: `打印窗口渲染了 ${renderedPages} 页，与文档的 ${exportedPages.length} 页不一致`
+        reason: `打印窗口渲染了 ${renderedPages} 页，与文档的 ${document.pages.length} 页不一致`
       }
     }
 
     let merged: PDFDocument
     try {
-      merged = await renderBatches(exportWindow, exportedPages.length, input.requestId, signal, onProgress)
+      merged = await renderBatches(exportWindow, document.pages.length, input.requestId, signal, onProgress)
     } catch (error) {
       if (signal.aborted) throw error
       return { kind: 'failed', stage: 'print', reason: userReason(error) }
     }
-    if (merged.getPageCount() !== exportedPages.length) {
+    if (merged.getPageCount() !== document.pages.length) {
       return {
         kind: 'failed',
         stage: 'merge',
-        reason: `合并后 ${merged.getPageCount()} 页，与预览的 ${exportedPages.length} 页不一致`
+        reason: `合并后 ${merged.getPageCount()} 页，与预览的 ${document.pages.length} 页不一致`
       }
     }
     for (let index = 0; index < merged.getPageCount(); index += 1) {
@@ -280,19 +276,11 @@ export async function runExport(
   if (accessResult.kind === 'denied') {
     return { kind: 'failed', stage: 'preflight', reason: accessResult.reason }
   }
-  const template = getTemplate(input.document.layout.templateId)
-  if (template === undefined) {
-    return {
-      kind: 'failed',
-      stage: 'preflight',
-      reason: `模板「${input.document.layout.templateId}」没有随包提供，无法导出`
-    }
-  }
 
   const controller = new AbortController()
   running.set(input.requestId, controller)
   try {
-    return await execute(accessResult.root, input, template, controller.signal, onProgress)
+    return await execute(accessResult.root, input, controller.signal, onProgress)
   } catch (error) {
     if (controller.signal.aborted) return { kind: 'cancelled' }
     return { kind: 'failed', stage: 'write', reason: userReason(error) }

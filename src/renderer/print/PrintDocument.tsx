@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { DERIVED_TIERS, PAGE_SIZES, type ProjectDir } from '@shared/domain/constants'
+import { DERIVED_TIERS, type ProjectDir } from '@shared/domain/constants'
+import { pageFrame } from '@shared/domain/page/geometry'
 import type { ProjectDocument } from '@shared/domain/project/schema'
-import type { Template } from '@shared/domain/template/schema'
 import { userReason } from '@shared/domain/userError'
-import { MagazineDocumentPage, MagazineFonts } from '@shared/magazine'
-import { getTemplate } from '../api/template'
+import { FreePage, MagazineFonts } from '@shared/magazine'
 import { reportPrintReady, takePrintSnapshot } from '../api/print'
 
 interface Loaded {
   document: ProjectDocument
-  template: Template
   imageDir: ProjectDir
 }
 
@@ -34,13 +32,7 @@ export function PrintDocument() {
         setFailure('没有待渲染的版面输入：打印窗口被重载过，请重新发起打印')
         return
       }
-      const template = await getTemplate(snapshot.document.layout.templateId)
-      if (!active) return
-      if (template === null) {
-        setFailure(`模板 ${snapshot.document.layout.templateId} 未随包提供，版面无法渲染`)
-        return
-      }
-      setLoaded({ document: snapshot.document, template, imageDir: DERIVED_TIERS[snapshot.tier] })
+      setLoaded({ document: snapshot.document, imageDir: DERIVED_TIERS[snapshot.tier] })
     })().catch((error: unknown) => {
       if (active) setFailure(userReason(error))
     })
@@ -62,16 +54,15 @@ export function PrintDocument() {
   }
   if (loaded === null) return <div ref={pagesRef} />
 
-  const frame = PAGE_SIZES[loaded.document.layout.pageSize]
+  const frame = pageFrame(loaded.document.layout.orientation)
   return (
     <>
       <style data-pz-page-size>{`@page { size: ${frame.widthMm}mm ${frame.heightMm}mm; margin: 0; }`}</style>
-      <MagazineFonts fonts={loaded.template.fonts} />
+      <MagazineFonts />
       <div ref={pagesRef}>
         {loaded.document.pages.map((page, index) => (
-          <MagazineDocumentPage
+          <FreePage
             key={page.id}
-            template={loaded.template}
             document={loaded.document}
             page={page}
             pageNumber={index + 1}
@@ -91,7 +82,7 @@ async function settleForPrint(container: HTMLElement): Promise<void> {
       try {
         await image.decode()
       } catch {
-        // 取不到图的槽位仍然占着它的 mm 矩形，页数与版面几何不受影响
+        // 取不到图的位置仍然占着它的 mm 矩形，页数与版面几何不受影响
       }
     })
   )

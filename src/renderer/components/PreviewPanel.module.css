@@ -417,3 +417,135 @@
 .focusHandle:active {
   cursor: grabbing;
 }
+
+/* ------------------------------ 自由版面编辑器 ------------------------------ */
+
+/* 元素属性条：与主工具条同一密度，只在选中版面元素时出现 */
+.formatBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--pz-ui-border);
+}
+
+.elementLabel {
+  font-size: 12px;
+  color: var(--pz-ui-muted);
+}
+
+.sizeField {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--pz-ui-muted);
+}
+
+.sizeField input {
+  width: 58px;
+  height: 30px;
+  padding: 0 6px;
+  font-family: var(--pz-ui-mono);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* 叠加层铺满显示区；元素框自己接管指针，空白处交给画布背景 */
+.editorLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.canvasBackdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+}
+
+.guide {
+  position: absolute;
+  inset: 0;
+  border: 0.25mm dashed rgba(26, 26, 24, 0.22);
+  pointer-events: none;
+}
+
+.elementBox {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: auto;
+  cursor: move;
+  touch-action: none;
+}
+
+.photoBox {
+  border: 0.2mm solid transparent;
+}
+
+.elementSelected {
+  outline: 0.35mm solid rgba(20, 20, 20, 0.85);
+  outline-offset: 0.6mm;
+}
+
+.textBox {
+  min-height: 6mm;
+}
+
+/* 透明镜像只为把选中框高度撑到与真实文字一致；实际字形由 FreePage 渲染 */
+.textMirror {
+  visibility: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.textPlaceholder {
+  display: block;
+  color: rgba(26, 26, 24, 0.36);
+  line-height: 1.6;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.handle {
+  position: absolute;
+  width: 3.2mm;
+  height: 3.2mm;
+  border: 0.35mm solid #1a1a18;
+  border-radius: 0.6mm;
+  background: #ffffff;
+  box-shadow: 0 0 0 0.3mm rgba(255, 255, 255, 0.7);
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.handleNW {
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  cursor: nwse-resize;
+}
+
+.handleNE {
+  right: 0;
+  top: 0;
+  transform: translate(50%, -50%);
+  cursor: nesw-resize;
+}
+
+.handleSW {
+  left: 0;
+  bottom: 0;
+  transform: translate(-50%, 50%);
+  cursor: nesw-resize;
+}
+
+.handleSE {
+  right: 0;
+  bottom: 0;
+  transform: translate(50%, 50%);
+  cursor: nwse-resize;
+}
+

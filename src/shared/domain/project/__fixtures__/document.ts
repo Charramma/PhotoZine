@@ -1,6 +1,5 @@
-import type { PatternLookup } from '../invariants'
-import { PROJECT_SCHEMA_VERSION, type PhotoItem, type ProjectDocument } from '../schema'
-import type { Template } from '../../template/schema'
+import { DEFAULT_PROJECT, PAGE_ELEMENTS } from '../../constants'
+import { PROJECT_SCHEMA_VERSION, type PageItem, type PhotoItem, type ProjectDocument } from '../schema'
 
 /** 测试夹具：一份形状完整、可直接落盘的项目文档，按需覆写（schema 一致性由 schema.test.ts 断言） */
 
@@ -14,8 +13,6 @@ export const PAGE_IDS = [
   'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 ] as const
-
-const TEMPLATE_ID = 'editorial-white'
 
 export function makePhoto(index = 0, patch: Partial<PhotoItem> = {}): PhotoItem {
   const id: string = PHOTO_IDS[index % PHOTO_IDS.length] as string
@@ -57,6 +54,11 @@ export function photoAt(photos: readonly PhotoItem[], index: number): PhotoItem 
   return photo
 }
 
+const defaultMargins = () => {
+  const margin = DEFAULT_PROJECT.marginsMm
+  return { top: margin, right: margin, bottom: margin, left: margin }
+}
+
 export function makeDocument(overrides: Partial<ProjectDocument> = {}): ProjectDocument {
   return {
     schemaVersion: PROJECT_SCHEMA_VERSION,
@@ -64,19 +66,41 @@ export function makeDocument(overrides: Partial<ProjectDocument> = {}): ProjectD
       id: '00000000-0000-4000-8000-000000000001',
       name: '夏日纪行',
       subtitle: '',
-      coverPhotoId: PHOTO_IDS[0] as string,
       createdAt: '2026-05-02T02:00:00.000Z',
       updatedAt: '2026-05-02T02:00:00.000Z'
     },
-    layout: { templateId: TEMPLATE_ID, pageSize: 'A4-portrait', showPageNumbers: true },
-    export: { quality: 'dpi300', includeCover: true },
+    layout: { orientation: DEFAULT_PROJECT.orientation, marginsMm: defaultMargins(), showPageNumbers: true },
+    export: { quality: 'dpi300' },
     photos: [makePhoto(0), makePhoto(1)],
     pages: [],
     ...overrides
   }
 }
 
-/** 落盘文本，供需要"磁盘原文"的用例使用 */
+export function makePage(index = 0, patch: Partial<PageItem> = {}): PageItem {
+  const id: string = PAGE_IDS[index % PAGE_IDS.length] as string
+  return { id, elements: [], ...patch }
+}
+
+/** 一页放一张照片与它的描述，供版面、导出与不变式用例复用 */
+export function makePhotoPage(photo: PhotoItem = makePhoto(0)): PageItem {
+  return {
+    id: PAGE_IDS[0] as string,
+    elements: [
+      { id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', kind: 'photo', photoId: photo.id, rect: { x: 10, y: 10, w: 80, h: 60 } },
+      {
+        id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        kind: 'description',
+        photoId: photo.id,
+        rect: { x: 10, y: 74, w: 80 },
+        fontFamily: 'PZ Serif',
+        fontSizePt: PAGE_ELEMENTS.fontSizePt
+      }
+    ]
+  }
+}
+
+/** 落盘文本，供需要“磁盘原文”的用例使用 */
 export function makeDocumentJson(document: ProjectDocument): string {
   return JSON.stringify(document, null, 2)
 }
@@ -89,12 +113,10 @@ export function nextPageId(): string {
   return `00000000-0000-4000-8000-${String(pageSequence).padStart(12, '0')}`
 }
 
-/** 按模板给不变式校验器一份版式查询：判读失败的用例要断言"自愈后零 fixes" */
-export function lookupFor(template: Template): PatternLookup {
-  return (patternId) => {
-    const pattern = template.patterns.find((candidate) => candidate.id === patternId)
-    return pattern === undefined
-      ? undefined
-      : { slotCount: pattern.slotCount, textCount: pattern.texts.length, allowRepeat: pattern.allowRepeat }
-  }
+/** 用例里生成合法元素 id */
+let elementSequence = 0
+
+export function nextElementId(): string {
+  elementSequence += 1
+  return `00000000-0000-4000-9000-${String(elementSequence).padStart(12, '0')}`
 }

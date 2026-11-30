@@ -1,26 +1,15 @@
 import { z } from 'zod'
-import { ASPECT_EPSILON, DEFAULT_FOCUS } from '../constants'
-import { projectDocumentSchema, type ProjectDocument, type SlotItem } from './schema'
+import { ASPECT_EPSILON, PAGE_ELEMENTS } from '../constants'
+import { clampFontSizePt, clampPhotoRect, clampTextRect, displayArea } from '../page/geometry'
+import { projectDocumentSchema, type PageElement, type ProjectDocument } from './schema'
 
 /**
  * 数据不变式（总体设计稿 §3 表格）。
- * 形状由 `schema.ts` 负责，这里只处理"形状合法但语义不一致"的情况：
+ * 形状由 `schema.ts` 负责，这里只处理“形状合法但语义不一致”的情况：
  * 能自动修复的记入 `fixes`，由界面在用户确认后才写盘（禁止静默改用户文件）。
+ *
+ * v2 起不再有模板可查：元素引用、显示区边界与照片宽高比是全部版面不变式。
  */
-
-/** 版式声明中与校验有关的部分，几何与样式仍由模板配置决定（D-08） */
-export interface PatternSpec {
-  slotCount: number
-  textCount: number
-  allowRepeat: boolean
-}
-
-/**
- * 版式声明按文档所用的模板分别取（D-08）：同一个 `patternId` 在不同模板里是两个不同的版式。
- * 由 `projectStore` 在读到 `layout.templateId` 后用它构造 `PatternLookup`。
- */
-export type PatternLookupForTemplate = (templateId: string) => PatternLookup
-export type PatternLookup = (patternId: string) => PatternSpec | undefined
 
 /** 一条判定结果：路径 + 人话说明（跨进程也用它，见 `ipc/contract.ts`） */
 export const issueSchema = z.object({ path: z.string(), message: z.string() })
@@ -36,10 +25,6 @@ export interface ProjectReport {
   /** 拒绝打开的原因 */
   errors: Issue[]
 }
-
-const emptySlot = (): SlotItem => ({ photoId: null, focus: { x: DEFAULT_FOCUS, y: DEFAULT_FOCUS } })
-
-const clamp01 = (value: number): number => Math.min(1, Math.max(0, value))
 
 function findDuplicates(ids: readonly string[]): string[] {
   const seen = new Set<string>()
@@ -89,7 +74,7 @@ function walkSchema(value: unknown, schema: unknown, path: string[], out: Issue[
  * 逐条断言不变式。
  * I-06（原图文件是否存在）需要文件系统，由 `projectStore` 在打开时执行。
  */
-export function validateProject(raw: unknown, lookupPattern: PatternLookup): ProjectReport {
+export function validateProject(raw: unknown): ProjectReport {
   const parsed = projectDocumentSchema.safeParse(raw)
   if (!parsed.success) {
     return {
@@ -108,12 +93,11 @@ export function validateProject(raw: unknown, lookupPattern: PatternLookup): Pro
   const fixes: Issue[] = []
   const warnings: Issue[] = collectUnknownFields(raw)
   const errors: Issue[] = []
-
   const duplicatePhotoIds = findDuplicates(document.photos.map((photo) => photo.id))
+  const duplicatePageIds = findDuplicates(document.pages.map((page) => page.id))
   if (duplicatePhotoIds.length > 0) {
     errors.push({ path: 'photos', message: `照片标识重复：${duplicatePhotoIds.join('、')}（I-02）` })
   }
-  const duplicatePageIds = findDuplicates(document.pages.map((page) => page.id))
   if (duplicatePageIds.length > 0) {
     errors.push({ path: 'pages', message: `页面标识重复：${duplicatePageIds.join('、')}（I-02）` })
   }
@@ -122,6 +106,7 @@ export function validateProject(raw: unknown, lookupPattern: PatternLookup): Pro
   }
 
   const knownPhotoIds = new Set(document.photos.map((photo) => photo.id))
+  const aspectById = new Map(document.photos.map((photo) => [photo.id, photo.aspect]))
 
   // I-07：aspect 与显示宽高一致
   for (const photo of document.photos) {
@@ -132,111 +117,26 @@ export function validateProject(raw: unknown, lookupPattern: PatternLookup): Pro
     }
   }
 
-  // I-05：封面引用有效
-  if (document.meta.coverPhotoId !== null && !knownPhotoIds.has(document.meta.coverPhotoId)) {
-    document.meta.coverPhotoId = null
-    fixes.push({ path: 'meta.coverPhotoId', message: '封面照片不存在，已清空（I-05）' })
-  }
+  const area = displayArea(document.layout)
 
   for (const [pageIndex, page] of document.pages.entries()) {
     const at = `pages[${pageIndex}]`
-    const spec = lookupPattern(page.patternId)
-    let referenceInvalidated = false
+    const keptIds = new Set<string>()
+    page.elements = page.elements.filter((element) => {
+      if (!knownPhotoIds.has(element.photoId)) {
+        fixes.push({ path: `${at}.elements`, message: '元素引用的照片不存在，已移除该元素（I-03）' })
+        return false
+      }
+      if (keptIds.has(element.id)) {
+        fixes.push({ path: `${at}.elements`, message: '同页元素标识重复，已保留首个（I-02）' })
+        return false
+      }
+      keptIds.add(element.id)
+      return true
+    })
 
-    if (spec === undefined) {
-      warnings.push({
-        path: `${at}.patternId`,
-        message: `版式 ${page.patternId} 不在当前模板内，该页需重排（I-08）`
-      })
-    }
-
-    // I-03：引用失效的槽位清空，引用失效的文字块移除
-    for (const slot of page.slots) {
-      if (slot.photoId !== null && !knownPhotoIds.has(slot.photoId)) {
-        slot.photoId = null
-        referenceInvalidated = true
-        fixes.push({ path: `${at}.slots`, message: '槽位引用的照片不存在，已清空（I-03）' })
-      }
-    }
-    const droppedTexts = page.texts.filter(
-      (text) => text.kind === 'photo-description' && !knownPhotoIds.has(text.photoId)
-    )
-    if (droppedTexts.length > 0) {
-      page.texts = page.texts.filter(
-        (text) => !(text.kind === 'photo-description' && !knownPhotoIds.has(text.photoId))
-      )
-      referenceInvalidated = true
-      fixes.push({ path: `${at}.texts`, message: `文字块引用的照片不存在，已移除 ${droppedTexts.length} 块（I-03）` })
-    }
-
-    // 同页文字块标识必须唯一，否则无法与版式声明对应
-    const duplicateTextKeys = findDuplicates(page.texts.map((text) => text.key))
-    if (duplicateTextKeys.length > 0) {
-      const kept = new Set<string>()
-      page.texts = page.texts.filter((text) => {
-        if (kept.has(text.key)) return false
-        kept.add(text.key)
-        return true
-      })
-      fixes.push({
-        path: `${at}.texts`,
-        message: `同页文字块标识重复：${duplicateTextKeys.join('、')}，已保留首个（I-08）`
-      })
-    }
-
-    // I-04：同页不重复同一照片（版式显式允许除外）
-    if (spec === undefined || !spec.allowRepeat) {
-      const used = new Set<string>()
-      for (const slot of page.slots) {
-        if (slot.photoId === null) continue
-        if (used.has(slot.photoId)) {
-          slot.photoId = null
-          referenceInvalidated = true
-          fixes.push({ path: `${at}.slots`, message: '同页重复引用同一照片，已清除后者（I-04）' })
-        } else {
-          used.add(slot.photoId)
-        }
-      }
-    }
-
-    // I-08：数量对齐放在引用与去重之后，保证修复结果与版式声明一致
-    if (spec !== undefined) {
-      if (page.slots.length > spec.slotCount) {
-        const removed = page.slots.length - spec.slotCount
-        page.slots.length = spec.slotCount
-        fixes.push({ path: `${at}.slots`, message: `槽位数多于版式声明，已裁去 ${removed} 项（I-08）` })
-      }
-      const missingSlots = spec.slotCount - page.slots.length
-      if (missingSlots > 0) {
-        for (let index = 0; index < missingSlots; index += 1) page.slots.push(emptySlot())
-        fixes.push({ path: `${at}.slots`, message: `槽位数少于版式声明，已补 ${missingSlots} 个空槽（I-08）` })
-      }
-      if (page.texts.length > spec.textCount) {
-        page.texts.length = spec.textCount
-        fixes.push({ path: `${at}.texts`, message: '文字块数多于版式声明，已裁去多余项（I-08）' })
-      }
-      if (page.texts.length < spec.textCount) {
-        warnings.push({ path: `${at}.texts`, message: '文字块数少于版式声明，缺失块留空（I-08）' })
-      }
-    }
-
-    if (page.locked && referenceInvalidated) {
-      page.locked = false
-      fixes.push({ path: `${at}.locked`, message: '该页因引用失效被调整，已解除锁定并重排（I-03）' })
-    }
-
-    // I-09：裁切视点与缩放范围
-    for (const [slotIndex, slot] of page.slots.entries()) {
-      const x = clamp01(slot.focus.x)
-      const y = clamp01(slot.focus.y)
-      if (x !== slot.focus.x || y !== slot.focus.y) {
-        slot.focus = { x, y }
-        fixes.push({ path: `${at}.slots[${slotIndex}].focus`, message: '裁切视点超出 0–1，已收敛（I-09）' })
-      }
-      if (slot.zoom !== undefined && slot.zoom < 1) {
-        slot.zoom = 1
-        fixes.push({ path: `${at}.slots[${slotIndex}].zoom`, message: '缩放小于 1，已置为 1（I-09）' })
-      }
+    for (const [elementIndex, element] of page.elements.entries()) {
+      fixElement(element, `${at}.elements[${elementIndex}]`, area, aspectById, fixes)
     }
   }
 
@@ -246,5 +146,37 @@ export function validateProject(raw: unknown, lookupPattern: PatternLookup): Pro
     fixes,
     warnings,
     errors
+  }
+}
+
+function fixElement(
+  element: PageElement,
+  path: string,
+  area: ReturnType<typeof displayArea>,
+  aspectById: ReadonlyMap<string, number>,
+  fixes: Issue[]
+): void {
+  if (element.kind === 'photo') {
+    const aspect = aspectById.get(element.photoId) ?? 1
+    const clamped = clampPhotoRect(element.rect, aspect, area)
+    if (clamped.changed) {
+      element.rect = clamped.rect
+      fixes.push({ path: `${path}.rect`, message: '照片超出显示区或宽高比不正确，已收敛（I-09）' })
+    }
+    return
+  }
+
+  const clamped = clampTextRect(element.rect, area)
+  if (clamped.changed) {
+    element.rect = clamped.rect
+    fixes.push({ path: `${path}.rect`, message: '描述文字超出显示区，已收敛（I-09）' })
+  }
+  const size = clampFontSizePt(element.fontSizePt)
+  if (size !== element.fontSizePt) {
+    element.fontSizePt = size
+    fixes.push({
+      path: `${path}.fontSizePt`,
+      message: `描述字号超出 ${PAGE_ELEMENTS.minFontSizePt}–${PAGE_ELEMENTS.maxFontSizePt}pt，已收敛（I-09）`
+    })
   }
 }
