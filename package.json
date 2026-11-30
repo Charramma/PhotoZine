@@ -1,6 +1,6 @@
 {
   "name": "photozine",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "本地优先的个人杂志编辑器：把照片和文字变成可打印的私人杂志",
   "main": "out/main/index.js",
