@@ -1,4 +1,4 @@
-import { DEFAULT_PROJECT } from '../constants'
+import { DEFAULT_PROJECT, PAGE_SIZE_KEYS } from '../constants'
 import { PROJECT_SCHEMA_VERSION } from './schema'
 import type { Issue } from './invariants'
 
@@ -24,7 +24,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  */
 function migrateV1ToV2(document: Record<string, unknown>): Record<string, unknown> {
   const layout = isRecord(document['layout']) ? document['layout'] : {}
-  const orientation = layout['pageSize'] === 'A4-landscape' ? 'landscape' : DEFAULT_PROJECT.orientation
+  const orientation = layout['pageSize'] === PAGE_SIZE_KEYS[1] ? 'landscape' : DEFAULT_PROJECT.orientation
   const margin = DEFAULT_PROJECT.marginsMm
 
   const meta = isRecord(document['meta']) ? { ...document['meta'] } : {}

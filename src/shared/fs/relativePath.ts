@@ -46,7 +46,8 @@ export function normalizeRelativePath(input: string): string | null {
 export function normalizeNameSegment(input: string): string | null {
   const normalized = normalizeRelativePath(input)
   if (normalized === null || normalized.includes('/')) return null
-  return normalized
+  // 归一化改变了写法（`./x`、`a.jpg/`、`a//b`）说明这不是一个名字，拒绝而不是替用户猜
+  return normalized === input ? normalized : null
 }
 
 /** 逐字符替换：控制字符与 Windows 非法字符都不能出现在磁盘名字里，统一换成下划线 */

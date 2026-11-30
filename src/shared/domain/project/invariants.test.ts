@@ -91,30 +91,6 @@ describe('validateProject：自动修复', () => {
     expect(element.rect.h).toBeCloseTo(element.rect.w / document.photos[0]!.aspect, 5)
   })
 
-  it('描述字号超出上下限时取边界值', () => {
-    const document = makeDocument()
-    const photoId = document.photos[0]!.id
-    const report = validateProject({
-      ...document,
-      pages: [
-        {
-          id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-          elements: [
-            {
-              id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
-              kind: 'description',
-              photoId,
-              rect: { x: 10, y: 10, w: 80 },
-              fontFamily: 'PZ Serif',
-              fontSizePt: 36
-            }
-          ]
-        }
-      ]
-    })
-    expect(report.status).toBe('valid')
-  })
-
   it('照片的 aspect 与显示尺寸不一致时重算', () => {
     const document = makeDocument()
     const photos = [{ ...document.photos[0]!, aspect: 1 }, document.photos[1]!]

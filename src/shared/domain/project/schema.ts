@@ -23,10 +23,11 @@ export const PROJECT_SCHEMA_VERSION = 2
 /** 实体标识：一律 UUID，落盘与跨进程传输同受约束 */
 const idSchema = z.uuid('标识符格式不正确')
 
-/** 项目内存储的文件名：`photos/` 下的单个名字 */
+/** 项目内存储的文件名：`photos/` 下的单个名字，归一化后必须等于原文（不接受 `./x`、`a.jpg/` 这类写法） */
 const storedFileNameSchema = z
   .string()
-  .refine((value) => normalizeNameSegment(value) !== null, '文件名不合法：必须是单个名字，不得含路径分隔符、Windows 非法字符或以点号/空格结尾')
+  .trim()
+  .refine((value) => normalizeNameSegment(value) === value, '文件名不合法：必须是单个名字，不得含路径分隔符、Windows 非法字符或以点号/空格结尾')
 
 /** 落盘时间戳：ISO 8601 UTC，与 `Date.toISOString()` 同形 */
 const timestampSchema = z.iso.datetime()
@@ -40,7 +41,7 @@ export const projectNameSchema = z
   .trim()
   .min(1, '项目名不能为空')
   .max(PROJECT_NAME_MAX_LENGTH, `项目名不得超过 ${PROJECT_NAME_MAX_LENGTH} 个字符`)
-  .refine((value) => normalizeNameSegment(value) !== null, '项目名必须是单个名字，不得含路径分隔符、Windows 非法字符或以点号/空格结尾')
+  .refine((value) => normalizeNameSegment(value) === value, '项目名必须是单个名字，不得含路径分隔符、Windows 非法字符或以点号/空格结尾')
 
 /* ---------------------------------- 富文本 ---------------------------------- */
 
@@ -109,8 +110,6 @@ export const photoSchema = z.object({
   /** 派生自显示尺寸，允许被不变式 I-07 重算，故形状层不加范围约束 */
   aspect: z.number().finite(),
   starred: z.boolean().optional(),
-  /** 章节预留位（总体设计稿 §12），M1 无写入口 */
-  sectionId: z.string().nullable().optional(),
   description: boundedRichTextSchema
 })
 export type PhotoItem = z.infer<typeof photoSchema>

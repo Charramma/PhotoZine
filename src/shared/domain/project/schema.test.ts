@@ -42,6 +42,9 @@ describe('project.json 契约（形状）', () => {
   it('照片文件名不允许带路径分隔符', () => {
     expect(photoSchema.safeParse({ ...makePhoto(0), fileName: '../escape.jpg' }).success).toBe(false)
     expect(photoSchema.safeParse({ ...makePhoto(0), fileName: 'photos/a.jpg' }).success).toBe(false)
+    // 归一化会改写名字的写法也拒绝：入库的真名必须就是磁盘上的名字
+    expect(photoSchema.safeParse({ ...makePhoto(0), fileName: './a.jpg' }).success).toBe(false)
+    expect(photoSchema.safeParse({ ...makePhoto(0), fileName: 'a.jpg/' }).success).toBe(false)
     expect(photoSchema.safeParse({ ...makePhoto(0), fileName: 'IMG_1.jpg' }).success).toBe(true)
   })
 

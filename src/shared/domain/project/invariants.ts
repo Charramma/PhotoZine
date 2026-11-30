@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { ASPECT_EPSILON } from '../constants'
-import { clampFontSizePt, clampPhotoRect, clampTextRect, displayArea } from '../page/geometry'
+import { clampPhotoRect, clampTextRect, displayArea } from '../page/geometry'
 import { projectDocumentSchema, type PageElement, type ProjectDocument } from './schema'
 
 /**
@@ -106,7 +106,6 @@ export function validateProject(raw: unknown): ProjectReport {
   }
 
   const knownPhotoIds = new Set(document.photos.map((photo) => photo.id))
-  const aspectById = new Map(document.photos.map((photo) => [photo.id, photo.aspect]))
 
   // I-07：aspect 与显示宽高一致
   for (const photo of document.photos) {
@@ -117,6 +116,8 @@ export function validateProject(raw: unknown): ProjectReport {
     }
   }
 
+  // 必须在 aspect 修正之后建立索引：否则元素收敛读到的还是旧比例
+  const aspectById = new Map(document.photos.map((photo) => [photo.id, photo.aspect]))
   const area = displayArea(document.layout)
 
   for (const [pageIndex, page] of document.pages.entries()) {
@@ -170,14 +171,5 @@ function fixElement(
   if (clamped.changed) {
     element.rect = clamped.rect
     fixes.push({ path: `${path}.rect`, code: 'I-09', message: '描述文字超出页面范围，已调整到页内' })
-  }
-  const size = clampFontSizePt(element.fontSizePt)
-  if (size !== element.fontSizePt) {
-    element.fontSizePt = size
-    fixes.push({
-      path: `${path}.fontSizePt`,
-      code: 'I-09',
-      message: '描述字号超出允许范围，已调整'
-    })
   }
 }

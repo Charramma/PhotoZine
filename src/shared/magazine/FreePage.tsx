@@ -1,4 +1,10 @@
-import { PAGE_NUMBER, PZFILE_ROOT_PROJECT, type ProjectDir } from '@shared/domain/constants'
+import {
+  LAYOUT_FONT_FAMILIES,
+  PAGE_ELEMENTS,
+  PAGE_NUMBER,
+  PZFILE_ROOT_PROJECT,
+  type ProjectDir
+} from '@shared/domain/constants'
 import { displayArea, pageFrame, ptToMm } from '@shared/domain/page/geometry'
 import { derivedPath } from '@shared/domain/project/derivedFiles'
 import type { DescriptionElement, PageItem, ProjectDocument } from '@shared/domain/project/schema'
@@ -70,7 +76,7 @@ export function FreePage(props: FreePageProps) {
             y: frame.heightMm - PAGE_NUMBER.bottomOffsetMm - ptToMm(PAGE_NUMBER.fontSizePt),
             w: frame.widthMm
           }}
-          fontFamily="PZ Serif"
+          fontFamily={LAYOUT_FONT_FAMILIES[0]}
           fontSizePt={PAGE_NUMBER.fontSizePt}
           lineHeight={1.2}
           html={richTextHtml({ blocks: [{ align: 'center', runs: [{ text: String(pageNumber) }] }] })}
@@ -86,7 +92,7 @@ function DescriptionText({ element, html }: { element: DescriptionElement; html:
       rect={element.rect}
       fontFamily={element.fontFamily}
       fontSizePt={element.fontSizePt}
-      lineHeight={1.6}
+      lineHeight={PAGE_ELEMENTS.lineHeight}
       html={html}
     />
   )

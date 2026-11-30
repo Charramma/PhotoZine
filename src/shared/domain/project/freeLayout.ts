@@ -1,11 +1,11 @@
 import { PAGE_ELEMENTS } from '../constants'
+import { LAYOUT_FONT_FAMILIES } from '../constants'
 import {
   clampFontSizePt,
   clampMargins,
   clampPhotoRect,
   clampTextRect,
   displayArea,
-  roundMm,
   type AreaMm
 } from '../page/geometry'
 import type {
@@ -95,7 +95,7 @@ export function placePhoto(
       kind: 'description',
       photoId,
       rect: textRect,
-      fontFamily: 'PZ Serif',
+      fontFamily: LAYOUT_FONT_FAMILIES[0],
       fontSizePt: PAGE_ELEMENTS.fontSizePt
     })
   }
@@ -235,7 +235,7 @@ export function addDescriptionElement(
         kind: 'description',
         photoId,
         rect,
-        fontFamily: 'PZ Serif',
+        fontFamily: LAYOUT_FONT_FAMILIES[0],
         fontSizePt: PAGE_ELEMENTS.fontSizePt
       }
     ]
@@ -286,11 +286,6 @@ export function applyLayoutSettings(
     })
   }))
   return { ...document, layout, pages }
-}
-
-/** 界面拖动时也要把毫米坐标收敛到一位小数，避免落盘出现 12.300000000000001 */
-export function roundPoint(point: PointMm): PointMm {
-  return { x: roundMm(point.x), y: roundMm(point.y) }
 }
 
 function replaceElement(page: PageItem, elementId: string, next: PageItem['elements'][number]): PageItem {

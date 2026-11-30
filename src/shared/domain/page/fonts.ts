@@ -1,4 +1,4 @@
-import type { LayoutFontFamily } from '../constants'
+import { LAYOUT_FONT_FAMILIES, type LayoutFontFamily } from '../constants'
 
 /**
  * 版面内置字体资产（AGENTS.md §3.9、§8.4）：自由版面不再从模板取字体，
@@ -14,6 +14,6 @@ export interface PageFontAsset {
 }
 
 export const PAGE_FONTS: readonly PageFontAsset[] = [
-  { family: 'PZ Serif', file: 'fonts/pz-serif-400.woff2', weight: 400, style: 'normal' },
-  { family: 'PZ Serif', file: 'fonts/pz-serif-700.woff2', weight: 700, style: 'normal' }
+  { family: LAYOUT_FONT_FAMILIES[0], file: 'fonts/pz-serif-400.woff2', weight: 400, style: 'normal' },
+  { family: LAYOUT_FONT_FAMILIES[0], file: 'fonts/pz-serif-700.woff2', weight: 700, style: 'normal' }
 ]

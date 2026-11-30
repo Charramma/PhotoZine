@@ -70,6 +70,18 @@ describe('instantFromExifTime 无可用偏移', () => {
   })
 })
 
+describe('instantFromExifTime 非法日期', () => {
+  it('不存在的日期一律返回 null，不让 JS 静默进位到下一月', () => {
+    for (const dateTime of ['2025:02:31 10:00:00', '2025:13:01 10:00:00', '2025:04:31 10:00:00']) {
+      expect(instantFromExifTime(parts({ dateTime })), dateTime).toBeNull()
+    }
+  })
+
+  it('带偏移时墙上时间本身非法也拒绝', () => {
+    expect(instantFromExifTime(parts({ dateTime: '2025-02-30 10:00:00', offset: '+08:00' }))).toBeNull()
+  })
+})
+
 describe('instantFromExifTime 标签写法', () => {
   it('两种日期分隔符与 T 分隔的都认（JPEG 冒号 / HEIC 连字符）', () => {
     const expected = '2025-05-18T20:27:40.000Z'

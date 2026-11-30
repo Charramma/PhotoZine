@@ -72,10 +72,35 @@ export function instantFromExifTime(parts: ExifTimeParts): string | null {
 
   const milli = milliOf(parts.subsec.trim(), matched[7])
   const offset = offsetMinutesOf(parts.offset)
-  const at =
-    offset === null
-      ? new Date(year, month - 1, day, hour, minute, second, milli)
-      : new Date(Date.UTC(year, month - 1, day, hour, minute, second, milli) - offset * 60_000)
 
-  return at.toISOString()
+  if (offset === null) {
+    const local = new Date(year, month - 1, day, hour, minute, second, milli)
+    // 2025:02:31 这类不存在的日期会被 JS 静默进位到下个月：回读分量，不一致就当作坏数据
+    if (
+      local.getFullYear() !== year ||
+      local.getMonth() !== month - 1 ||
+      local.getDate() !== day ||
+      local.getHours() !== hour ||
+      local.getMinutes() !== minute ||
+      local.getSeconds() !== second
+    ) {
+      return null
+    }
+    return local.toISOString()
+  }
+
+  const utc = new Date(Date.UTC(year, month - 1, day, hour, minute, second, milli) - offset * 60_000)
+  // 墙上时间本身也必须存在；偏移只决定绝对时刻，不该掩盖非法日期
+  const wall = new Date(Date.UTC(utc.getUTCFullYear(), utc.getUTCMonth(), utc.getUTCDate(), utc.getUTCHours(), utc.getUTCMinutes() + offset, utc.getUTCSeconds(), milli))
+  if (
+    wall.getUTCFullYear() !== year ||
+    wall.getUTCMonth() !== month - 1 ||
+    wall.getUTCDate() !== day ||
+    wall.getUTCHours() !== hour ||
+    wall.getUTCMinutes() !== minute ||
+    wall.getUTCSeconds() !== second
+  ) {
+    return null
+  }
+  return utc.toISOString()
 }
