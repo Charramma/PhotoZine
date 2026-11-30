@@ -37,6 +37,8 @@ interface SessionStore {
   applyOpenOutcome(outcome: OpenOutcome): void
   closeSession(): void
   replaceDocument(document: ProjectDocument): void
+  /** 主进程报告项目锁被接管：原地降级为只读并常驻提示 */
+  markReadOnly(reason: string): void
   /**
    * 确认落盘成功：只有"内存里还是提交时的那份"才把文档换成磁盘回写的内容并清脏标记；
    * 保存途中用户又改了，就只记一次成功，脏标记留给下一轮（总体设计稿 §7 保存策略）。
@@ -73,6 +75,12 @@ export const useProjectSession = create<SessionStore>((set, get) => ({
     const session = get().session
     if (session === null) return
     set({ session: { ...session, document, dirty: true } })
+  },
+
+  markReadOnly: (reason) => {
+    const session = get().session
+    if (session === null || session.readOnlyReason !== null) return
+    set({ session: { ...session, readOnlyReason: reason } })
   },
 
   markSaved: (submitted, saved) => {

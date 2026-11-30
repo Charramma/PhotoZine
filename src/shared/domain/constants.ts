@@ -72,13 +72,6 @@ export const PROJECT_LOCK = {
 /** `aspect` 与显示宽高的一致性容差（不变式 I-07） */
 export const ASPECT_EPSILON = 1e-3
 
-/**
- * 朝向判定的宽高比门限（总体设计稿 §4.2.1，按**显示**宽高比，派生图已摆正）：
- * 小于 `portrait` 记竖图，大于 `landscape` 记横图，其间是方图。
- * 排版、模板 `accept` 校验与界面提示共用这一处，不允许各处自定阈值。
- */
-export const ORIENTATION_BOUNDS = { portrait: 0.95, landscape: 1.05 } as const
-
 /** 项目名长度上限（FR-PROJ-01） */
 export const PROJECT_NAME_MAX_LENGTH = 60
 
@@ -159,9 +152,6 @@ export const LAYOUT_FONT_EMBED_NAMES = ['NotoSerifSC-Regular', 'NotoSerifSC-Bold
  */
 export const APP_RESOURCES_DIR = 'resources'
 export const APP_ASSET_DIRS = { fonts: 'fonts' } as const
-
-/** 空槽位的默认裁切视点，版面居中（D-10） */
-export const DEFAULT_FOCUS = 0.5
 
 /* ---------------------------------- 图像管线 ---------------------------------- */
 
@@ -277,7 +267,9 @@ export const EDITOR_WINDOW = {
   minWidth: 1280,
   minHeight: 800,
   width: 1440,
-  height: 900
+  height: 900,
+  /** 关窗前等待渲染进程把待写改动落盘的上限；超时兜底关闭，不把窗口卡住 */
+  closeFlushTimeoutMs: 3000
 } as const
 
 /** 打印窗口在屏幕上不展示，尺寸只影响调试观感 */
@@ -299,7 +291,9 @@ export const EDITOR_PREVIEW = {
   minZoom: 0.2,
   maxZoom: 1.5,
   zoomStep: 0.1,
-  fitPaddingPx: 32
+  fitPaddingPx: 32,
+  /** 指针移动超过这个像素数才开始拖动：按像素而非毫米判定，缩放时手感一致 */
+  dragStartPx: 3
 } as const
 
 /**
@@ -308,8 +302,8 @@ export const EDITOR_PREVIEW = {
  */
 export const EDITOR_SNAP = { centerThresholdMm: 1.5 } as const
 
-/** 工作区页面缩略图栏：缩略图按页宽换算缩放，宽度只在这里定义 */
-export const EDITOR_PAGE_RAIL = { thumbWidthPx: 104 } as const
+/** 工作区页面缩略图栏：缩略图按页宽换算缩放，宽度与行距只在这里定义（虚拟滚动依赖固定行高） */
+export const EDITOR_PAGE_RAIL = { thumbWidthPx: 104, rowGapPx: 10, overscan: 4 } as const
 
 /** A4 的两种朝向：项目级唯一设置，所有页面共用（FR-LAYOUT-01） */
 export const PAGE_ORIENTATIONS = ['portrait', 'landscape'] as const

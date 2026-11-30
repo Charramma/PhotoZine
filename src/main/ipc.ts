@@ -14,20 +14,31 @@ import {
 import { cancelPhotoImport, runPhotoImport } from './image/importJobs'
 import { cancelDerivedEnsure, runDerivedEnsure } from './image/derivedJobs'
 import { cancelExport, defaultExportTarget, openLastExport, revealLastExport, runExport } from './export/exportPdf'
-import { closeProject, createProject, isProjectOpen, lookupProjectRoot, openProject, requireWriteAccess, saveProject } from './fs/projectStore'
+import {
+  closeProject,
+  createProject,
+  isProjectOpen,
+  lookupProjectRoot,
+  openProject,
+  requireWriteAccess,
+  saveProject,
+  setReadOnlyListener
+} from './fs/projectStore'
 import { clearProjectCache, measureProject } from './fs/projectCache'
 import { resolveInRoot } from './fs/projectPath'
 import { deleteProject } from './fs/projectDelete'
 import { grantPzfileRoot, revokePzfileRoot } from './fs/pzfile'
 import {
   closePrintWindow,
+  confirmEditorClose,
   createPrintWindow,
   getEditorWindow,
   getPrintWindow,
   loadPrintWindowEntry
 } from './windows'
 import { disposePrintWindow, markPrintReady, preparePrintWindow, takePrintSnapshot } from './printWindowState'
-import { exportDiagnosticReport, recordDiagnostic } from './diagnostics'
+import { exportDiagnosticReport, recordDiagnostic, recordFailure } from './diagnostics'
+import { userReason } from '@shared/domain/userError'
 
 interface HandleContext {
   senderId: number
@@ -54,8 +65,14 @@ function handle<C extends InvokeChannel>(
         event.sender.send(next, eventContract[next].parse(payload))
       }
     }
-    const output = await resolver(input, context)
-    return contract.output.parse(output) as InvokeOutput<C>
+    try {
+      const output = await resolver(input, context)
+      return contract.output.parse(output) as InvokeOutput<C>
+    } catch (error) {
+      // 未收口的异常不能把英文堆栈抛给渲染层：记日志，界面只看到一句可行动的中文原因
+      recordFailure(`IPC ${channel} 失败`, error)
+      throw new Error(userReason(error), { cause: error })
+    }
   })
 }
 
@@ -78,6 +95,12 @@ async function askOpenDialog(options: Electron.OpenDialogOptions): Promise<Elect
  * 编辑器的手动打印窗口与导出离屏窗口可能同时存在，全局只留一份会串版面。
  */
 export function registerIpcHandlers(): void {
+  // 锁被接管时存储层只改内存不够：界面必须同步切到只读提示，否则用户会继续编辑再被拒写
+  setReadOnlyListener((root, reason) => {
+    recordDiagnostic('warn', '项目转为只读', { reason })
+    notifyEditor('project:read-only', { root, reason })
+  })
+
   handle('app:get-info', () => ({
     name: app.getName(),
     version: app.getVersion(),
@@ -144,7 +167,11 @@ export function registerIpcHandlers(): void {
   // 版式声明按文档所用的模板取（D-08）：模板不存在时全部按"未知版式"处理，校验器只告警、不猜槽位数
   handle('project:open', async ({ root }) => {
     const outcome = await openProject(root)
-    if (outcome.kind === 'opened') grantPzfileRoot(PZFILE_ROOT_PROJECT, outcome.project.root)
+    if (outcome.kind === 'opened') {
+      // 单会话：旧项目在打开新项目成功时已被收掉，这里只保留新根的 pzfile 授权
+      revokePzfileRoot(PZFILE_ROOT_PROJECT)
+      grantPzfileRoot(PZFILE_ROOT_PROJECT, outcome.project.root)
+    }
     recordDiagnostic(outcome.kind === 'opened' ? 'info' : 'warn', '打开项目', {
       kind: outcome.kind,
       photos: outcome.kind === 'opened' ? outcome.project.document.photos.length : 0
@@ -155,13 +182,18 @@ export function registerIpcHandlers(): void {
   })
 
   handle('project:close', async ({ root }) => {
+    const wasOpen = isProjectOpen(root)
     await closeProject(root)
-    revokePzfileRoot(PZFILE_ROOT_PROJECT)
+    // 只撤销本次关掉的那一份授权：关一个没打开的项目不该影响当前会话
+    if (wasOpen) revokePzfileRoot(PZFILE_ROOT_PROJECT)
     recordDiagnostic('info', '关闭项目')
     notifyEditor('project:closed', { root })
   })
 
   handle('project:save', async ({ root, document }) => saveProject(root, document))
+
+  // 编辑器把待写改动收口完毕，主进程才真正销毁被拦下的窗口
+  handle('editor:close-ready', () => confirmEditorClose())
 
   handle('project:create', async ({ parent, name }) => {
     const outcome = await createProject(parent, name)

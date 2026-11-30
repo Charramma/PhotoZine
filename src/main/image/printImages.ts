@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir, rename, rm, stat } from 'node:fs/promises'
 import { PROJECT_DIRS } from '@shared/domain/constants'
 import { derivedPath } from '@shared/domain/project/derivedFiles'
@@ -72,7 +73,8 @@ async function ensureOne(root: string, photo: PrintPhoto): Promise<Step> {
     return { kind: 'failed', failure: { photoId: photo.id, reason: '原图文件名不合法，无法生成打印档' } }
   }
 
-  const staging = `${target}.tmp`
+  // 临时名带随机后缀：同一张照片的并发补齐不会互相写坏对方的半成品
+  const staging = `${target}.${randomUUID()}.tmp`
   try {
     await writePrint(source, staging, photo.tier)
     await rename(staging, target)

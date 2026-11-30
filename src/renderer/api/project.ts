@@ -49,4 +49,5 @@ export function saveProject(root: string, document: ProjectDocument): Promise<Sa
 export function startSessionMirror(): void {
   window.pz.onEvent('project:session', (outcome) => useProjectSession.getState().applyOpenOutcome(outcome))
   window.pz.onEvent('project:closed', () => useProjectSession.getState().closeSession())
+  window.pz.onEvent('project:read-only', ({ reason }) => useProjectSession.getState().markReadOnly(reason))
 }

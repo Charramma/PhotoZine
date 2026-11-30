@@ -340,6 +340,11 @@ export const invokeContract = {
     input: z.object({ root: z.string().min(1) }),
     output: z.void()
   },
+  /** 窗口即将关闭：编辑器已被主进程拦下，收口完成后回这一条，主进程才真正销毁窗口 */
+  'editor:close-ready': {
+    input: z.void(),
+    output: z.void()
+  },
   'project:save': {
     input: z.object({ root: z.string().min(1), document: projectDocumentSchema }),
     output: projectSaveOutcomeSchema
@@ -445,6 +450,13 @@ export const eventContract = {
    */
   'project:session': projectOpenOutcomeSchema,
   'project:closed': z.object({ root: z.string() }),
+  /** 项目锁被其他进程接管：主进程把当前会话降级为只读，界面必须立刻常驻提示（D-12） */
+  'project:read-only': z.object({ root: z.string(), reason: z.string() }),
+  /**
+   * 主进程拦截了窗口关闭，要求编辑器先把待写改动落盘；渲染端完成后回 `editor:close-ready`。
+   * 关闭流程必须由主进程定调：渲染进程的 `beforeunload` 既不可靠，也无法在异步保存后继续关闭。
+   */
+  'editor:before-close': z.object({}),
   'print-window:ready': z.object({
     windowId: z.number().int(),
     pages: z.number().int(),

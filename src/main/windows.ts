@@ -13,6 +13,9 @@ const appIcon = path.join(APP_RESOURCES_ROOT, 'icon', 'photozine-256.png')
 
 let editorWindow: BrowserWindow | null = null
 let printWindow: BrowserWindow | null = null
+/** 关窗收口：先让渲染进程 flush 改动，收到回执或超时后才真正销毁（AGENTS.md §3.5） */
+let editorCloseAllowed = false
+let editorCloseTimer: ReturnType<typeof setTimeout> | null = null
 
 /** 两个窗口共用同一套构造选项，避免安全配置与图标分叉（AGENTS.md §3.2） */
 function buildOptions(extra: Pick<Electron.BrowserWindowConstructorOptions, 'width' | 'height'>) {
@@ -42,6 +45,21 @@ function loadRendererEntry(win: BrowserWindow, entry: string, query?: Record<str
   void win.loadFile(path.join(__dirname, '../renderer', entry), { query })
 }
 
+/** 真正销毁窗口：回执、超时与用户二次确认都收敛到这一处 */
+function destroyEditorWindow(): void {
+  if (editorCloseTimer !== null) {
+    clearTimeout(editorCloseTimer)
+    editorCloseTimer = null
+  }
+  editorCloseAllowed = true
+  editorWindow?.destroy()
+}
+
+/** 渲染进程已把待写内容收口；调用后窗口立即销毁 */
+export function confirmEditorClose(): void {
+  if (editorWindow !== null) destroyEditorWindow()
+}
+
 export function createEditorWindow(): BrowserWindow {
   editorWindow = new BrowserWindow({
     ...buildOptions(EDITOR_WINDOW),
@@ -51,8 +69,28 @@ export function createEditorWindow(): BrowserWindow {
   })
 
   editorWindow.once('ready-to-show', () => editorWindow?.show())
+
+  // 关窗不立刻销毁：先问渲染进程要不要落盘，否则防抖窗口里的改动会被静默丢掉
+  editorWindow.on('close', (event) => {
+    const win = editorWindow
+    if (win === null || editorCloseAllowed) return
+    event.preventDefault()
+    if (editorCloseTimer !== null) return
+    if (win.webContents.isDestroyed()) {
+      destroyEditorWindow()
+      return
+    }
+    win.webContents.send('editor:before-close', {})
+    editorCloseTimer = setTimeout(destroyEditorWindow, EDITOR_WINDOW.closeFlushTimeoutMs)
+  })
+
   editorWindow.on('closed', () => {
     editorWindow = null
+    editorCloseAllowed = false
+    if (editorCloseTimer !== null) {
+      clearTimeout(editorCloseTimer)
+      editorCloseTimer = null
+    }
   })
 
   loadRendererEntry(editorWindow, 'index.html')

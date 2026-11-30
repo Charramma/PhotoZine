@@ -49,9 +49,21 @@ interface Session {
   /** 上一次成功写入的文档：照片改名的差集由它与新文档算出（总体设计稿 §7） */
   lastSaved: ProjectDocument
   queue: Promise<unknown>
+  /** 关闭流程已开始：拒绝任何新写操作，避免在释放锁之后还有任务往项目里写字节 */
+  closing: boolean
+  /** 在途写操作数（导入、派生、导出）：关闭时等它归零再回收与放锁 */
+  activeWrites: number
+  idleWaiters: (() => void)[]
 }
 
 const sessions = new Map<string, Session>()
+
+/** 只读降级的通知出口：主进程 IPC 层注册，转成事件推给编辑器；存储层不直接依赖 electron */
+let readOnlyListener: ((root: string, reason: string) => void) | null = null
+
+export function setReadOnlyListener(listener: (root: string, reason: string) => void): void {
+  readOnlyListener = listener
+}
 
 const zodIssues = (error: ZodError): Issue[] =>
   error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message }))
@@ -187,6 +199,11 @@ export async function openProject(root: string): Promise<OpenOutcome> {
     return { kind: 'newer-version', root, version: read.version, document: read.document }
   }
 
+  // 单会话：确认新项目可读之后才收掉旧会话。打不开的文件夹不该把用户正在编辑的项目关掉
+  for (const [openKey, openSession] of sessions) {
+    if (openKey !== key) await closeSession(openSession, openKey)
+  }
+
   if (lock.kind === 'acquired') {
     // 半成品只有在确认没有别的实例持有项目时才清理：另一个实例可能正在往 `.tmp/<uuid>/`
     // 写导入中的照片，没拿到锁的一方删它的数据就是数据损坏（D-12）
@@ -206,11 +223,15 @@ export async function openProject(root: string): Promise<OpenOutcome> {
     diskMtimeMs: read.diskMtimeMs,
     diskState: read.diskState,
     lastSaved: read.document,
-    queue: Promise.resolve()
+    queue: Promise.resolve(),
+    closing: false,
+    activeWrites: 0,
+    idleWaiters: []
   }
   if (session.lock !== null) {
     session.stopHeartbeat = startProjectLockHeartbeat(session.lock, () => {
       session.readOnlyReason = '项目锁已被其他进程接管，本窗口转为只读'
+      readOnlyListener?.(session.root, session.readOnlyReason)
     })
   }
   sessions.set(key, session)
@@ -270,7 +291,41 @@ export function requireWriteAccess(root: string): WriteAccess {
   const session = sessions.get(rootKey(root))
   if (session === undefined) return { kind: 'denied', reason: '项目尚未打开，请先选择项目文件夹' }
   if (session.readOnlyReason !== null) return { kind: 'denied', reason: session.readOnlyReason }
+  if (session.closing) return { kind: 'denied', reason: '项目正在关闭，请等关闭完成后再操作' }
   return { kind: 'granted', root: session.root }
+}
+
+/**
+ * 长任务（导入、派生、导出）的写入登记：通过后返回释放函数，关闭项目会等所有在途任务收口。
+ * 没有登记的任务在关闭时可能仍在写盘，等于绕过锁释放的时序约束（D-12）。
+ */
+export function beginWriteAccess(
+  root: string
+): { kind: 'granted'; root: string; release: () => void } | { kind: 'denied'; reason: string } {
+  const access = requireWriteAccess(root)
+  if (access.kind === 'denied') return access
+  const session = sessions.get(rootKey(root))
+  if (session === undefined) return { kind: 'denied', reason: '项目尚未打开，请先选择项目文件夹' }
+  session.activeWrites += 1
+  let released = false
+  return {
+    kind: 'granted',
+    root: access.root,
+    release: () => {
+      if (released) return
+      released = true
+      session.activeWrites -= 1
+      if (session.activeWrites === 0) {
+        for (const resolve of session.idleWaiters.splice(0)) resolve()
+      }
+    }
+  }
+}
+
+/** 关闭流程等待所有在途写操作结束；关闭开始后不会再有新的登记 */
+function waitForWrites(session: Session): Promise<void> {
+  if (session.activeWrites === 0) return Promise.resolve()
+  return new Promise((resolve) => session.idleWaiters.push(resolve))
 }
 
 /** 已经打开的项目根（只读会话也算）：缓存统计等只读操作据此拒绝任意路径 */
@@ -283,10 +338,13 @@ export function isProjectOpen(root: string): boolean {
   return sessions.has(rootKey(root))
 }
 
+
 /** 项目文件的唯一写入口，其他模块不得自行写 `project.json`（AGENTS.md §5.4） */
-export async function saveProject(root: string, document: ProjectDocument): Promise<SaveOutcome> {  const session = sessions.get(rootKey(root))
+export async function saveProject(root: string, document: ProjectDocument): Promise<SaveOutcome> {
+  const session = sessions.get(rootKey(root))
   if (session === undefined) return { kind: 'not-open' }
   if (session.readOnlyReason !== null) return { kind: 'refused', reason: session.readOnlyReason }
+  if (session.closing) return { kind: 'refused', reason: '项目正在关闭，改动不会再写入' }
 
   const validated = projectDocumentSchema.safeParse(document)
   if (!validated.success) return { kind: 'rejected', errors: zodIssues(validated.error) }
@@ -307,21 +365,31 @@ export async function saveProject(root: string, document: ProjectDocument): Prom
       meta: { ...wanted.meta, updatedAt: new Date().toISOString() }
     }
 
-    // 照片改名先落盘再写 JSON：文件的真名由文档决定，撤销只是把文档换回旧快照，
-    // 下一次保存自然把文件改回去（总体设计稿 §7）
-    const renameFailure = await applyPhotoRenames(session.root, session.lastSaved, persisted)
-    if (renameFailure !== null) return { kind: 'refused', reason: renameFailure }
-
+    // 先把新 JSON 完整写到暂存文件并 fsync，再改照片名，最后一步才提交主文件。
+    // 这样写 JSON 失败时原图名字一个都没动，不会出现"文件名已改、文档没写成"的孤儿（总体设计稿 §7）
     const currentText = await readTextOrNull(dataFile)
-
     await writeAndSync(stagingFile, JSON.stringify(persisted, null, 2))
-    // 损坏文本进诊断文件，只有成功写入过的内容才配成为新的备份
-    if (currentText !== null && session.diskState === 'damaged') {
-      await writeAndSync(projectPath(session.root, PROJECT_FILES.damaged), currentText)
-    } else if (currentText !== null) {
-      await writeAndSync(projectPath(session.root, PROJECT_FILES.backup), currentText)
+
+    const renamed = await applyPhotoRenames(session.root, session.lastSaved, persisted)
+    if (!renamed.ok) {
+      await rm(stagingFile, { force: true }).catch(() => undefined)
+      return { kind: 'refused', reason: renamed.reason }
     }
-    await rename(stagingFile, dataFile)
+
+    try {
+      // 损坏文本进诊断文件，只有成功写入过的内容才配成为新的备份
+      if (currentText !== null && session.diskState === 'damaged') {
+        await writeAndSync(projectPath(session.root, PROJECT_FILES.damaged), currentText)
+      } else if (currentText !== null) {
+        await writeAndSync(projectPath(session.root, PROJECT_FILES.backup), currentText)
+      }
+      await rename(stagingFile, dataFile)
+    } catch (error) {
+      // 提交失败：把已经改掉的照片名改回去，磁盘回到上一份文档对应的状态
+      await renamed.rollback()
+      await rm(stagingFile, { force: true }).catch(() => undefined)
+      return { kind: 'refused', reason: `写入项目文件失败：${userReason(error)}` }
+    }
 
     session.diskState = 'valid'
     session.diskMtimeMs = (await stat(dataFile).catch(() => null))?.mtimeMs ?? 0
@@ -340,17 +408,19 @@ export async function saveProject(root: string, document: ProjectDocument): Prom
  * 顺序改名最坏情况是"改了一半"，因此失败时把已改的改回去，让磁盘停在上一份文档对应的状态。
  * 要交换两张照片的名字，分两步改即可 —— 目标名被占用时这里会明确拒绝，不覆盖任何文件。
  */
+type RenameResult = { ok: true; rollback: () => Promise<void> } | { ok: false; reason: string }
+
 async function applyPhotoRenames(
   root: string,
   previous: ProjectDocument,
   next: ProjectDocument
-): Promise<string | null> {
+): Promise<RenameResult> {
   const before = new Map(previous.photos.map((photo) => [photo.id, photo.fileName]))
   const plan = next.photos.flatMap((photo) => {
     const from = before.get(photo.id)
     return from === undefined || from === photo.fileName ? [] : [{ from, to: photo.fileName }]
   })
-  if (plan.length === 0) return null
+  if (plan.length === 0) return { ok: true, rollback: async () => undefined }
 
   const storedPath = (fileName: string): string | null =>
     resolveInRoot(root, `${PROJECT_DIRS.photos}/${fileName}`)
@@ -370,7 +440,7 @@ async function applyPhotoRenames(
     const target = storedPath(step.to)
     if (source === null || target === null) {
       await rollback()
-      return `文件名不合法：${step.to}`
+      return { ok: false, reason: `文件名不合法：${step.to}` }
     }
     // 只换大小写时目标"存在"指的就是源文件自己，不能当占用
     const caseOnly = step.from.toLowerCase() === step.to.toLowerCase()
@@ -382,21 +452,21 @@ async function applyPhotoRenames(
         continue
       }
       await rollback()
-      return `原图「${step.from}」不在 photos/ 里，无法改名`
+      return { ok: false, reason: `原图「${step.from}」不在 photos/ 里，无法改名` }
     }
     if (!caseOnly && (await pathExists(target))) {
       await rollback()
-      return `photos/ 里已经有「${step.to}」，无法改名`
+      return { ok: false, reason: `photos/ 里已经有「${step.to}」，无法改名` }
     }
     try {
       await rename(source, target)
     } catch (error) {
       await rollback()
-      return `无法把「${step.from}」改名为「${step.to}」：${userReason(error)}`
+      return { ok: false, reason: `无法把「${step.from}」改名为「${step.to}」：${userReason(error)}` }
     }
     done.push(step)
   }
-  return null
+  return { ok: true, rollback }
 }
 
 async function writeAndSync(file: string, text: string): Promise<void> {
@@ -409,14 +479,17 @@ async function writeAndSync(file: string, text: string): Promise<void> {
   }
 }
 
-/** 关闭项目：排干写队列后回收已移除照片的文件，再释放锁；锁被别人接管时不动别人的文件 */
-export async function closeProject(root: string): Promise<void> {
-  const key = rootKey(root)
-  const session = sessions.get(key)
-  if (session === undefined) return
+/**
+ * 关闭一个会话：先拒绝新写并排干写队列与在途任务，再回收已移除照片、释放锁。
+ * 只读会话绝不回收：文件归另一个持有锁的实例管，删它的数据就是数据损坏（D-12）。
+ */
+async function closeSession(session: Session, key: string): Promise<void> {
+  session.closing = true
   await session.queue.catch(() => undefined)
-  // 文档此时已是最新落盘版本：photos/ 里没有引用的名字才算真正的"已移除"（FR-PHOTO-03）。
-  // 只读会话绝不回收：文件归另一个持有锁的实例管，删它的数据就是数据损坏（D-12）。
+  // 导入/派生/导出可能仍在写盘：session.queue 只覆盖 project.json，等它们收口才能放锁
+  await waitForWrites(session)
+
+  // 文档此时已是最新落盘版本：photos/ 里没有引用的名字才算真正的"已移除"（FR-PHOTO-03）
   if (session.readOnlyReason === null) {
     const sweep = await trashOrphanPhotos(session.root).catch(() => null)
     if (sweep !== null && sweep.trashed + sweep.failed > 0) {
@@ -426,6 +499,14 @@ export async function closeProject(root: string): Promise<void> {
   session.stopHeartbeat?.()
   if (session.lock !== null) await releaseProjectLock(session.lock)
   sessions.delete(key)
+}
+
+/** 关闭项目：排干写队列与在途任务后回收已移除照片的文件，再释放锁 */
+export async function closeProject(root: string): Promise<void> {
+  const key = rootKey(root)
+  const session = sessions.get(key)
+  if (session === undefined) return
+  await closeSession(session, key)
 }
 
 const pathExists = async (target: string): Promise<boolean> =>

@@ -1,6 +1,6 @@
 import { IMAGE_PIPELINE } from '@shared/domain/constants'
 import type { DerivedEnsureInput, DerivedEnsureResult } from '@shared/ipc/contract'
-import { requireWriteAccess } from '../fs/projectStore'
+import { beginWriteAccess } from '../fs/projectStore'
 import {
   ensureDerivedImages,
   type DerivedImageTier,
@@ -19,21 +19,25 @@ export async function runDerivedEnsure(
   input: DerivedEnsureInput,
   onProgress: (progress: DerivedProgress) => void
 ): Promise<DerivedEnsureResult> {
-  const access = requireWriteAccess(input.root)
+  const access = beginWriteAccess(input.root)
   if (access.kind === 'denied') return { kind: 'refused', reason: access.reason }
 
-  const controller = new AbortController()
-  running.set(input.requestId, controller)
-  const progress = throttleProgress(onProgress, IMAGE_PIPELINE.progressThrottleMs)
   try {
-    const outcome = await ensureDerivedImages(access.root, tier, input.photos, controller.signal, progress.push)
-    return { kind: 'done', ...outcome }
-  } catch (error) {
-    if (controller.signal.aborted) return { kind: 'cancelled' }
-    throw error
+    const controller = new AbortController()
+    running.set(input.requestId, controller)
+    const progress = throttleProgress(onProgress, IMAGE_PIPELINE.progressThrottleMs)
+    try {
+      const outcome = await ensureDerivedImages(access.root, tier, input.photos, controller.signal, progress.push)
+      return { kind: 'done', ...outcome }
+    } catch (error) {
+      if (controller.signal.aborted) return { kind: 'cancelled' }
+      throw error
+    } finally {
+      progress.close()
+      running.delete(input.requestId)
+    }
   } finally {
-    progress.close()
-    running.delete(input.requestId)
+    access.release()
   }
 }
 

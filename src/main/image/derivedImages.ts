@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir, rename, rm, stat } from 'node:fs/promises'
 import { DERIVED_TIERS, PROJECT_DIRS, type DerivedTier } from '@shared/domain/constants'
 import { derivedPath } from '@shared/domain/project/derivedFiles'
@@ -60,7 +61,8 @@ async function ensureOne(root: string, tier: DerivedImageTier, photo: DerivedPho
     return { kind: 'failed', failure: { photoId: photo.id, reason: '原图文件名不合法，无法生成派生档' } }
   }
 
-  const staging = `${target}.tmp`
+  // 临时名带随机后缀：同一张照片的并发补齐不会互相写坏对方的半成品
+  const staging = `${target}.${randomUUID()}.tmp`
   try {
     await WRITERS[tier](source, staging)
     await rename(staging, target)

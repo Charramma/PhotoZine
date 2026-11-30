@@ -4,6 +4,7 @@ import { reportDiagnostic } from './api/diag'
 import { startSessionMirror } from './api/project'
 import { APP_KEY_BINDINGS } from './keybindings'
 import { registerKeyBindings } from './keymap'
+import { flushSave } from './store/saveCoordinator'
 import { EditorView } from './views/EditorView'
 import './styles/tokens.css'
 import './styles/global.css'
@@ -29,6 +30,13 @@ window.addEventListener('unhandledrejection', (event) => {
 // 会话状态镜像主进程；全应用唯一的按键监听（AGENTS.md §4.14），键位表见 `keybindings.ts`
 startSessionMirror()
 registerKeyBindings(APP_KEY_BINDINGS)
+
+// 主进程拦截了关窗：先把防抖窗口里的改动落盘，再回执让它销毁（AGENTS.md §3.5）
+window.pz.onEvent('editor:before-close', () => {
+  void flushSave().finally(() => {
+    void window.pz.invoke('editor:close-ready')
+  })
+})
 
 createRoot(rootElement).render(
   <StrictMode>

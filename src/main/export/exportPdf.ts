@@ -10,7 +10,7 @@ import { userReason } from '@shared/domain/userError'
 import type { ExportInput, ExportProgress, ExportResult } from '@shared/ipc/contract'
 import { PDFDocument } from 'pdf-lib'
 import { shell, type BrowserWindow } from 'electron'
-import { requireWriteAccess } from '../fs/projectStore'
+import { beginWriteAccess } from '../fs/projectStore'
 import { projectPath } from '../fs/projectPath'
 import { ensureDerivedImages } from '../image/derivedImages'
 import { ensurePrintImages, type PrintPhoto } from '../image/printImages'
@@ -86,10 +86,17 @@ async function checkDiskSpace(directory: string, estimatedHighBytes: number): Pr
   }
 }
 
-async function writeAtomic(file: string, bytes: Uint8Array): Promise<void> {
-  const staging = `${file}.tmp`
+/**
+ * 原子落盘：临时名带本次导出的请求 id，避免与并发导出撞名；
+ * 提交前独占创建并复查目标，绝不用 rename 静默覆盖导出的同一路径。
+ */
+async function writeAtomic(file: string, bytes: Uint8Array, requestId: string): Promise<void> {
+  const staging = `${file}.${requestId}.tmp`
   try {
-    await writeFile(staging, bytes)
+    await writeFile(staging, bytes, { flag: 'wx' })
+    if (await exists(file)) {
+      throw new Error('目标文件在导出期间被其他操作创建了，没有覆盖它，请换一个文件名重试')
+    }
     await rename(staging, file)
   } catch (error) {
     await rm(staging, { force: true })
@@ -259,7 +266,7 @@ async function execute(
       return { kind: 'failed', stage: 'fonts', reason: `PDF 字体检查未通过：${problems.join('、')}` }
     }
 
-    await writeAtomic(outputPath, bytes)
+    await writeAtomic(outputPath, bytes, input.requestId)
     lastExportPath = outputPath
     return { kind: 'done', path: outputPath, pages: merged.getPageCount(), bytes: bytes.byteLength, fonts: fonts.names }
   } finally {
@@ -272,7 +279,7 @@ export async function runExport(
   input: ExportInput,
   onProgress: (progress: ExportProgress) => void
 ): Promise<ExportResult> {
-  const accessResult = requireWriteAccess(input.root)
+  const accessResult = beginWriteAccess(input.root)
   if (accessResult.kind === 'denied') {
     return { kind: 'failed', stage: 'preflight', reason: accessResult.reason }
   }
@@ -286,6 +293,7 @@ export async function runExport(
     return { kind: 'failed', stage: 'write', reason: userReason(error) }
   } finally {
     running.delete(input.requestId)
+    accessResult.release()
   }
 }
 

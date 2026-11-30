@@ -1,6 +1,6 @@
 import { IMAGE_PIPELINE } from '@shared/domain/constants'
 import type { PhotoImportInput, PhotoImportResult } from '@shared/ipc/contract'
-import { requireWriteAccess } from '../fs/projectStore'
+import { beginWriteAccess } from '../fs/projectStore'
 import { rootKey } from '../fs/projectPath'
 import { importPhotos, type ImportProgress } from './importPhotos'
 import { throttleProgress } from './imagePipeline'
@@ -24,29 +24,33 @@ export async function runPhotoImport(
   input: PhotoImportInput,
   onProgress: (progress: ImportProgress) => void
 ): Promise<PhotoImportResult> {
-  const access = requireWriteAccess(input.root)
+  const access = beginWriteAccess(input.root)
   if (access.kind === 'denied') return { kind: 'refused', reason: access.reason }
 
-  const key = rootKey(access.root)
-  if ([...running.values()].some((job) => job.key === key)) {
-    return { kind: 'refused', reason: '这个项目已有一批照片在导入，请等它结束再试' }
-  }
-
-  const controller = new AbortController()
-  running.set(input.requestId, { key, controller })
-  const progress = throttleProgress(onProgress, IMAGE_PIPELINE.progressThrottleMs)
   try {
-    return await importPhotos({
-      root: access.root,
-      files: input.files,
-      duplicatePolicy: input.duplicatePolicy,
-      existingHashes: new Set(input.existingHashes),
-      signal: controller.signal,
-      onProgress: progress.push
-    })
+    const key = rootKey(access.root)
+    if ([...running.values()].some((job) => job.key === key)) {
+      return { kind: 'refused', reason: '这个项目已有一批照片在导入，请等它结束再试' }
+    }
+
+    const controller = new AbortController()
+    running.set(input.requestId, { key, controller })
+    const progress = throttleProgress(onProgress, IMAGE_PIPELINE.progressThrottleMs)
+    try {
+      return await importPhotos({
+        root: access.root,
+        files: input.files,
+        duplicatePolicy: input.duplicatePolicy,
+        existingHashes: new Set(input.existingHashes),
+        signal: controller.signal,
+        onProgress: progress.push
+      })
+    } finally {
+      progress.close()
+      running.delete(input.requestId)
+    }
   } finally {
-    progress.close()
-    running.delete(input.requestId)
+    access.release()
   }
 }
 
